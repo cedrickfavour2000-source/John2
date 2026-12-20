@@ -1,0 +1,1 @@
+{ "name": "unifiles-john", "version": "1.0.1", "private": true, "type": "module", "scripts": { "test": "node test.js", "check": "node --check john.js" } }
