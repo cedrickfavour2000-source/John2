@@ -51,4 +51,8 @@ sha256sum john.js
 - UniFiles API: `2`
 - Release asset target: `v1.0.1/john.js`
 
-Create the GitHub release and upload `john.js`, then publish the matching manifest. The release URL will not work until you upload the asset.
+Install in UniFiles: Media → Media sources → + → Install plugin:
+
+```
+https://github.com/cedrickfavour2000-source/John2/releases/latest/download/manifest.json
+```

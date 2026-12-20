@@ -30,6 +30,6 @@
     "*.moviebox.ph",
     "*.moviebox.ng"
   ],
-  "entry": "https://github.com/cedrickfavour2000-source/unifiles-john/releases/download/v1.0.1/john.js",
+  "entry": "https://github.com/cedrickfavour2000-source/John2/releases/download/v1.0.1/john.js",
   "sha256": "e821e0af6c8abc13ed37eb6d321f0c1fdbd12570c2e970a1e32432d36c9d1a21"
 }

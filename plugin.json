@@ -1,0 +1,33 @@
+{
+  "id": "john",
+  "name": "John",
+  "version": "1.0.1",
+  "apiVersion": 2,
+  "capabilities": [
+    "http"
+  ],
+  "httpHosts": [
+    "h5-api.aoneroom.com"
+  ],
+  "playbackHosts": [
+    "*.aoneroom.com",
+    "*.aoneroom.net",
+    "*.moviebox.ph",
+    "*.moviebox.ng"
+  ],
+  "mediaCapabilities": {
+    "audio": false,
+    "video": true,
+    "search": true,
+    "downloads": true,
+    "related": true,
+    "details": true,
+    "qualitySelection": true
+  },
+  "artworkHosts": [
+    "*.aoneroom.com",
+    "*.aoneroom.net",
+    "*.moviebox.ph",
+    "*.moviebox.ng"
+  ]
+}
