@@ -1,7 +1,7 @@
 {
   "id": "john",
   "name": "John",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "apiVersion": 2,
   "capabilities": [
     "http"
@@ -12,6 +12,7 @@
   "playbackHosts": [
     "*.aoneroom.com",
     "*.aoneroom.net",
+    "*.hakunaymatata.com",
     "*.moviebox.ph",
     "*.moviebox.ng"
   ],
@@ -30,6 +31,6 @@
     "*.moviebox.ph",
     "*.moviebox.ng"
   ],
-  "entry": "https://github.com/cedrickfavour2000-source/John2/releases/download/v1.0.1/john.js",
-  "sha256": "e821e0af6c8abc13ed37eb6d321f0c1fdbd12570c2e970a1e32432d36c9d1a21"
+  "entry": "https://github.com/cedrickfavour2000-source/John2/releases/download/v1.0.2/john.js",
+  "sha256": "0d1a2c7d746bc85de23309a0ce3e0d1a00db474a25a37af650316ac4c1b51bde"
 }

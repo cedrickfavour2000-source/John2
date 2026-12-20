@@ -1,4 +1,4 @@
-# UniFiles John — v1.0.1
+# UniFiles John — v1.0.2
 
 John is a separate UniFiles Media Provider **API v2** adapter for MovieBox/AOneRoom. Its provider ID is `john`; it does not replace or modify the Internet Archive provider (`movies`).
 
@@ -29,7 +29,7 @@ The adapter calls the MovieBox H5 BFF directly at:
 
 The route/method mapping is based on publicly documented MovieBox H5 API observations and independent API references: home (`GET /home?host=moviebox.ph`), search (`POST /subject/search`), detail (`GET /detail?detailPath=...`), and play (`GET /subject/play` with `subjectId`, `se`, `ep`, and `detailPath` query parameters). The playback request also supplies the player-page Referer required by published API observations. These are private upstream web API interfaces, not a supported public developer API; MovieBox can change them or require a session. John does not scrape guest tokens, spoof browser fingerprints, evade bot checks, bypass authentication, defeat DRM, or proxy protected content. A required session or upstream denial is surfaced as an error.
 
-The UniFiles host HTTP bridge must support `host.http.json({url, method, headers, body})` for the JSON POST search request. The playback operation is a GET request. If the installed UniFiles runtime uses a different POST body property, adapt that bridge contract rather than changing the upstream route semantics.
+The UniFiles host HTTP bridge uses `host.http.json({url, method, headers, body})` for the JSON POST search request. The playback operation is a GET request.
 
 ## Test
 
@@ -47,9 +47,9 @@ sha256sum john.js
 
 - Provider ID: `john`
 - Display name: `John`
-- Version: `1.0.1`
+- Version: `1.0.2`
 - UniFiles API: `2`
-- Release asset target: `v1.0.1/john.js`
+- Release asset target: `v1.0.2/john.js`
 
 Install in UniFiles: Media → Media sources → + → Install plugin:
 

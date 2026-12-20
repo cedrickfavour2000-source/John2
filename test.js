@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { browse, details, resolve, related, clearProviderCache } from './john.js';
 const calls = [];
-const homeFixture = { code: 0, data: { sections: [
-  { title: 'Trending', items: [{ subjectId: '10001', detailPath: 'sample-film-abc123', title: 'Sample Film', subjectType: 1, cover: { url: 'https://img.aoneroom.com/sample.jpg' }, durationSeconds: 5400, releaseDate: '2024-01-01', genre: [{ name: 'Drama' }, { name: 'Mystery' }] }] },
-  { title: 'Midnight', items: [{ subjectId: '10002', detailPath: 'midnight-title-xyz987', title: 'Midnight Title', subjectType: 1, cover: { url: 'https://img.aoneroom.com/midnight.jpg' } }] }
+const homeFixture = { code: 0, data: { operatingList: [
+  { title: 'Trending', subjects: [{ subject: { subjectId: '10001', detailPath: 'sample-film-abc123', title: 'Sample Film', subjectType: 1, cover: { url: 'https://img.aoneroom.com/sample.jpg' }, durationSeconds: 5400, releaseDate: '2024-01-01', genre: [{ name: 'Drama' }, { name: 'Mystery' }] } }] },
+  { title: 'Midnight', subjects: [{ subjectId: '10002', detailPath: 'midnight-title-xyz987', title: 'Midnight Title', subjectType: 1, cover: { url: 'https://img.aoneroom.com/midnight.jpg' } }] }
 ] } };
 const detailFixture = { code: 0, data: { subjectId: '10001', detailPath: 'sample-film-abc123', title: 'Sample Film', subjectType: 1, description: 'Fixture synopsis', releaseDate: '2024-01-01', genre: [{ name: 'Drama' }, { name: 'Mystery' }], imdbRatingValue: '7.8', durationSeconds: 5400, staffList: [{ name: 'Actor One' }] } };
 const seriesFixture = { code: 0, data: { subjectId: '20001', detailPath: 'sample-series-def456', title: 'Sample Series', subjectType: 2, seasons: [{ se: 1, episodes: [{ ep: 1, title: 'Pilot' }, { ep: 2, title: 'Second' }] }] } };
@@ -34,7 +35,7 @@ const search = await browse({ sourceInstanceId: 'john-instance', query: 'Search 
 assert.equal(search.items[0].title, 'Search Result');
 const searchCall = calls.find(x => x.url.includes('/subject/search'));
 assert.equal(searchCall.method, 'POST');
-assert.deepEqual(JSON.parse(searchCall.body), { keyword: 'Search Result', page: 1, perPage: 24 });
+assert.deepEqual(JSON.parse(searchCall.body), { keyword: 'Search Result', page: 1, perPage: 20 });
 const info = await details({ itemId: card.id });
 assert.equal(info.title, 'Sample Film');
 assert.match(info.summary, /Fixture synopsis/);
@@ -49,6 +50,7 @@ assert.equal(playCall.method, 'GET');
 assert.match(playCall.url, /subjectId=10001/);
 assert.match(playCall.url, /se=0/);
 assert.match(playCall.url, /ep=0/);
+assert.match(playCall.url, /streamSignType=1/);
 assert.match(playCall.headers.Referer, /sample-film-abc123/);
 const episodes = await browse({ sourceInstanceId: 'john-instance', parent: 'john:20001:sample-series-def456' });
 assert.equal(episodes.items.length, 2);
@@ -62,5 +64,11 @@ assert.equal(midnight.items[0].title, 'Search Result');
 const source = fs.readFileSync(new URL('./john.js', import.meta.url), 'utf8');
 assert.doesNotMatch(source, /new URL\s*\(|URLSearchParams|setTimeout/);
 const manifest = JSON.parse(fs.readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
-assert.equal(manifest.id, 'john'); assert.equal(manifest.apiVersion, 2);
-console.log('John v1.0.1 fixture integration tests passed.');
+const plugin = JSON.parse(fs.readFileSync(new URL('./plugin.json', import.meta.url), 'utf8'));
+assert.equal(manifest.id, 'john'); assert.equal(manifest.apiVersion, 2); assert.equal(manifest.version, '1.0.2');
+assert.equal(plugin.id, manifest.id); assert.equal(plugin.apiVersion, manifest.apiVersion); assert.equal(plugin.version, manifest.version);
+assert.deepEqual(plugin.playbackHosts, manifest.playbackHosts);
+assert.equal(manifest.sha256, createHash('sha256').update(source).digest('hex'));
+assert.equal(fs.readFileSync(new URL('./dist/john.js', import.meta.url), 'utf8'), source);
+assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./dist/manifest.json', import.meta.url), 'utf8')), manifest);
+console.log('John v1.0.2 fixture integration tests passed.');
