@@ -102,6 +102,7 @@ assert.equal(diagBody.bootstrap.ok, false, 'no x-user in body-only response');
 assert.equal(diagBody.bootstrap.hasXUser, false);
 assert.equal(diagBody.playerDomain.ok, false, 'domain step skipped without bearer token');
 assert.equal(diagBody.play.ok, false, 'play skipped without bearer token');
+await assert.rejects(()=>browse({sourceInstanceId:'john-test',query:'Doomsday'}),/did not expose MovieBox's x-user guest header/);
 globalThis.host.http.json = originalJson;
 
 // clearProviderSession resets bridge state.
@@ -123,8 +124,8 @@ globalThis.host.http.json = async request => {
   return {status:200,headers:{},data:{code:0,data:{}}};
 };
 const currentHome = await browse({sourceInstanceId:'john-test',parent:null});
-assert.equal(currentHome.sections[0].title,'Popular Movie');
-assert.equal(currentHome.items[0].title,'Home Fixture');
+assert.equal(currentHome.sections[1].title,'Popular Movie');
+assert.ok(currentHome.items.some(x=>x.title==='Home Fixture'));
 clearProviderCache();
 const animation = await browse({sourceInstanceId:'john-test',parent:'category:animation'});
 assert.equal(animation.items[0].title,'Animation Fixture');

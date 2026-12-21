@@ -1,4 +1,4 @@
-# UniFiles John — v1.0.5 (live MovieBox H5 integration)
+# UniFiles John — v1.0.6 (live MovieBox H5 integration)
 
 John is a separate UniFiles Media Provider API v2 plugin (`id: john`) for MovieBox/AOneRoom. The existing Internet Archive provider (`movies`) remains separate. Midnight remains included; trailers are not exposed or played. The live site resolved to `movieboxhd.net`. A title page navigation in the public site redirected to an unrelated external sports domain during inspection; John never opens site pages or follows that redirect, and only permits the H5 BFF and manifest-declared media hosts.
 
@@ -36,7 +36,7 @@ Current category routing: Movies and TV use channel 1/2 filters; Animation, Shor
 
 Against the public H5 BFF via a local fetch-backed host adapter (not inside UniFiles): home returned shelves; search/suggestions, filter metadata, category results, details, series episodes, player-domain discovery, movie/episode playback, stream qualities, and captions returned success. Sample movie had 3 MP4 variants and 12 captions; sample series had 2 episodes and resolved episode 1. This proves current direct API behavior from this sandbox, not the UniFiles bridge behavior or actual UniFiles player compatibility. No actual player render, external playback, resume state, downloads, HLS/DASH playback, watchlist, or persistent history was verified.
 
-## Bridge diagnostics (v1.0.5)
+## Bridge diagnostics (v1.0.6)
 
 `diagnoseBridge({itemId:"john:<subjectId>:<detailPath>"})` probes header exposure and uses the supplied real title reference for playback resolution. It returns no token/cookie value. Do not run playback diagnostics with a fabricated title. `bridgeStatus()` reports current in-memory capability state. The diagnostic's response envelope still needs an actual UniFiles runtime check.
 
@@ -54,7 +54,7 @@ The offline suite covers catalogue, categories, Midnight, search, detail metadat
 ## Release
 
 - Provider ID: `john`
-- Version: `1.0.5`
+- Version: `1.0.6`
 - UniFiles API: `2`
-- SHA-256 (`john.js`): `c42ae54f85921ff30230a68b044c554693fb565b1e5d62becba177073d5b90b0`
-- Install manifest: `https://github.com/cedrickfavour2000-source/John2/releases/download/v1.0.5/manifest.json`
+- SHA-256 (`john.js`): `29a5194f30a7799c36cb6f9e1204fc0c1512d53a29f8982f7e6c9f2226aa7272`
+- Install manifest: `https://github.com/cedrickfavour2000-source/John2/releases/download/v1.0.6/manifest.json`
