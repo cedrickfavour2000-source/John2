@@ -12,6 +12,8 @@
   "playbackHosts": [
     "*.aoneroom.com",
     "*.aoneroom.net",
+    "*.hakunaymatata.com",
+    "*.movieboxhd.net",
     "*.moviebox.ng",
     "*.moviebox.ph"
   ],
@@ -31,5 +33,5 @@
     "*.moviebox.ng"
   ],
   "entry": "https://github.com/cedrickfavour2000-source/John2/releases/download/v1.0.4/john.js",
-  "sha256": "be4cabac36e7c7f6ff12dabcccdb092a3e0da4dc41cbedaadcef8aa068599f9b"
+  "sha256": "d9659913b5e036b305186b3397e90c696a5bc1a7f137618c2462f4d9c22fa7ac"
 }

@@ -1,7 +1,9 @@
 // John — UniFiles Media Provider API v2 for MovieBox/AOneRoom.
 // Direct H5 BFF adapter. No trailer handling, token scraping, fingerprint spoofing,
 // bot-check evasion, DRM defeat, or access-control bypass.
-const API = "https://h5-api.aoneroom.com/wefeed-h5api-bff";
+const API="https://h5-api.aoneroom.com/wefeed-h5api-bff";
+const API_HOST="movieboxhd.net";
+const SITE_ORIGIN="https://"+API_HOST;
 const PAGE = 24, MAX_PAGE = 500, CACHE_LIMIT = 100;
 const cache = new Map(), inFlight = new Map();
 // Runtime-only MovieBox guest session. The H5 BFF returns its guest JWT in
@@ -30,7 +32,8 @@ function unwrap(r) { let d=r&&r.data!==undefined?r.data:r;if(d&&d.data!==undefin
 function responseHeader(r,name) {
   const h=r&&r.headers;if(!h)return null;const wanted=name.toLowerCase();
   if(typeof h.get==="function")return h.get(name)||h.get(wanted)||null;
-  const keys=Object.keys(h);for(let i=0;i<keys.length;i++)if(keys[i].toLowerCase()===wanted)return h[keys[i]];
+  if(Array.isArray(h)){for(let i=0;i<h.length;i++){const x=h[i];if(x&&str(pick(x,["name","key","header"],"")).toLowerCase()===wanted)return pick(x,["value","val"],null);}return null;}
+  if(typeof h==="object"){const keys=Object.keys(h);for(let i=0;i<keys.length;i++)if(keys[i].toLowerCase()===wanted)return h[keys[i]];}
   return null;
 }
 function normalizeResponse(r) {
@@ -45,7 +48,7 @@ async function probeBridge() {
   bridgeProbed=true;
   try{
     if(!globalThis.host||!host.http||!host.http.json){bridgeHeadersAvailable=false;bridgeResponseShape="unknown";return false;}
-    const r=await host.http.json({url:API+"/home?host=moviebox.ph",method:"GET",headers:{Accept:"application/json","x-request-lang":"en","Origin":"https://moviebox.ph","Referer":"https://moviebox.ph"}});
+    const r=await host.http.json({url:API+"/home?host="+enc(API_HOST),method:"GET",headers:{Accept:"application/json","x-request-lang":"en","Origin":SITE_ORIGIN,"Referer":SITE_ORIGIN+"/"}});
     // Check the raw response for headers before normalization wraps body-only shapes.
     const rawHeaders=r&&r.headers;
     bridgeHeadersAvailable=!!(rawHeaders&&(typeof rawHeaders.get==="function"||Object.keys(rawHeaders).length>0));
@@ -102,9 +105,14 @@ function sessionCookieHeader() {
 function clearSession() { cookieJar.clear(); bearerToken=""; }
 function checkError(r) {
   const status=Number(pick(r,["status","statusCode","httpStatus"],0));
-  const d=r&&r.data!==undefined?r.data:r,c=Number(pick(d,["code","statusCode"],0)),effective=status||c;
-  if(effective===401||effective===403){if(effective===401)clearSession();fail("authentication_required",effective===401?"MovieBox rejected or expired John's session (HTTP 401). A supported sign-in or session renewal is required.":"MovieBox denied this request (HTTP 403). The session may lack permission or the upstream may require an additional supported authorization step.");}
-  if(effective&&effective!==200)fail("connection_failed",str(pick(d,["message","msg"],"MovieBox API error "+effective)));
+  const d=r&&r.data!==undefined?r.data:r,code=Number(pick(d,["code","statusCode"],0));
+  const effective=status>=400?status:(code&&code!==200?code:0);
+  if(effective===401){clearSession();fail("authentication_required","MovieBox rejected or expired John's session (401). Guest-session renewal did not authorize this request.");}
+  if(effective===403)fail("authentication_required","MovieBox denied this request (403). This may require an authorized account or may be unavailable in this region.");
+  if(effective===404)fail("not_found","MovieBox endpoint or title was not found (404).");
+  if(effective===429)fail("rate_limited","MovieBox rate limited this request (429). Try again later.");
+  if(effective>=500)fail("connection_failed","MovieBox upstream server error (HTTP "+effective+").");
+  if(effective)fail("connection_failed","MovieBox API returned error code "+effective+".");
 }
 async function rawRequest(method,path,params,body,extraHeaders) {
   if(!globalThis.host||!host.http||!host.http.json)fail("connection_failed","UniFiles HTTP capability is unavailable");
@@ -123,9 +131,7 @@ async function bootstrapGuestSession() {
   bootstrapPromise=(async()=>{
     // The public home feed is the normal guest-session bootstrap. Its response
     // may expose x-user containing the guest JWT; never synthesize a token.
-    const r=await rawRequest("GET","/home",{host:"moviebox.ph"},null,{
-      Referer:"https://moviebox.ph/",Origin:"https://moviebox.ph"
-    });
+    const r=await rawRequest("GET","/home",{host:API_HOST},null,{Referer:SITE_ORIGIN+"/",Origin:SITE_ORIGIN});
     checkError(r);
     return bearerToken;
   })();
@@ -168,49 +174,46 @@ function more(r,count,page) { const d=unwrap(r),p=d.pager||d.page||d.pagination|
 function pageResult(r,source,parent,page,hint) { const raw=items(r),out=[],seen={};for(let i=0;i<raw.length;i++){const c=card(raw[i],source,hint);if(c&&!seen[c.id]){seen[c.id]=1;out.push(c);}}return{items:out,sections:[],nextCursor:more(r,raw.length,page)&&out.length?JSON.stringify({parent,page:page+1}):null}; }
 function cursorPage(c,parent) { if(!c)return 1;if(c.length>1000)fail("invalid_path","Invalid page cursor");let v;try{v=JSON.parse(c);}catch(_){fail("invalid_path","Invalid page cursor");}if(!v||v.parent!==parent||!Number.isSafeInteger(v.page)||v.page<1||v.page>MAX_PAGE)fail("invalid_path","Cursor does not belong to this catalogue");return v.page; }
 function folder(source,id,name,art) { return{id,reference:{sourceInstanceId:source,itemId:id},title:name,kind:"collection",playbackModes:[],subtitle:null,artwork:art||null,durationMs:null,playable:false,resumePositionMs:0}; }
-function rowsFrom(r) { const d=unwrap(r);if(Array.isArray(d.sections))return d.sections;if(Array.isArray(d.blocks))return d.blocks;if(Array.isArray(d.items))return d.items.filter(x=>Array.isArray(x.items));return[]; }
+function rowsFrom(r) { const d=unwrap(r);if(Array.isArray(d.operatingList))return d.operatingList;if(Array.isArray(d.sections))return d.sections;if(Array.isArray(d.blocks))return d.blocks;if(Array.isArray(d.items))return d.items.filter(x=>Array.isArray(x.items)||Array.isArray(x.subjects));return[]; }
 function rowName(r) { return str(pick(r,["title","name","section","sectionName"],"Featured")); }
 function rowItems(r) { return arr(pick(r,["items","subjects","list","data"],[])); }
+function categoryLabel(parent){return str(parent).slice(9).replace(/-/g," ");}
+function categoryChannel(name){return /tv|series|drama|animation|anime|short|midnight/i.test(name)?2:1;}
+const CAT_FILTERS={};
+const CH_NAME={"movies":"Movies","tv series":"TV Series","animation":"Animation","short dramas":"Short Dramas","sports":"Sports","midnight":"Midnight"};
+async function filterOptions(channel){return request("GET","/filter",{channelId:channel},null,300000);}
+function filterGenre(options,label){const f=options&&unwrap(options),groups=arr(f&&f.filterItemsData&&pick(f.filterItemsData,["typeList"],[])).flatMap(x=>arr(x.items)),g=groups.find(x=>str(x.filterType).toLowerCase()==="genre"),alias=label==="Sports"?"Sport":label==="Short Dramas"?"Short":label;const hit=g&&arr(g.filterVals).find(x=>str(x.name).toLowerCase()===alias.toLowerCase());return hit?str(hit.id):"";}
+async function midnightResults(source,parent,page){const r=await request("GET","/tab-operating",{tabId:"ONEROOM_MIDNIGHT",host:API_HOST},null,60000),rows=rowsFrom(r).filter(x=>!/^(BANNER|CUSTOM)$/.test(str(x.type)));const out=[],sections=[],seen={};for(const row of rows){const ids=[];for(const raw of rowItems(row)){const c=card(raw,source);if(c&&!seen[c.id]){seen[c.id]=1;out.push(c);ids.push(c.id);}}if(ids.length)sections.push({title:rowName(row),itemIds:ids});}return{items:out,sections,nextCursor:null};}
+async function categoryResults(source,parent,page){const name=categoryLabel(parent),label=CH_NAME[name]||name;if(label==="Midnight")return midnightResults(source,parent,page);const channels=label==="Movies"?[1]:label==="TV Series"?[2]:[1,2],out=[],seen={};let moreAny=false;for(const channel of channels){let options=CAT_FILTERS[channel];if(!options){try{options=await filterOptions(channel);CAT_FILTERS[channel]=options;}catch(_){options=null;}}const body={page,perPage:PAGE,channelId:channel,genre:"All",country:"All",year:"All",classify:"All",sort:"ForYou"};if(label!=="Movies"&&label!=="TV Series"){const genre=filterGenre(options,label);if(!genre)continue;body.genre=genre;}const r=await request("POST","/subject/filter",{},body,45000),pg=pageResult(r,source,parent,page,label==="TV Series"||channel===2?"series":null);moreAny=moreAny||!!pg.nextCursor;for(const c of pg.items)if(!seen[c.id]){seen[c.id]=1;out.push(c);}}return{items:out,sections:[],nextCursor:moreAny&&out.length?JSON.stringify({parent,page:page+1}):null};}
 const CATS=["Movies","TV Series","Animation","Short Dramas","Sports","Midnight"];
-async function home(source) { const r=await request("GET","/home",{host:"moviebox.ph"},null,90000),rows=rowsFrom(r),out=[],sections=[],seen={};for(let i=0;i<rows.length;i++){const row=rows[i],ids=[],raw=rowItems(row);for(let j=0;j<raw.length&&ids.length<20;j++){const c=card(raw[j],source);if(c&&!seen[c.id]){seen[c.id]=1;out.push(c);ids.push(c.id);}}if(ids.length)sections.push({title:rowName(row),itemIds:ids});}const nav=CATS.map(n=>folder(source,"category:"+n.toLowerCase().replace(/\s+/g,"-"),n));nav.forEach(f=>out.push(f));sections.push({title:"Browse categories",itemIds:nav.map(f=>f.id)});return{items:out,sections,nextCursor:null}; }
+async function home(source) { const r=await request("GET","/home",{host:API_HOST},null,90000),rows=rowsFrom(r),out=[],sections=[],seen={};for(let i=0;i<rows.length;i++){const row=rows[i],ids=[],raw=rowItems(row);for(let j=0;j<raw.length&&ids.length<20;j++){const c=card(raw[j],source);if(c&&!seen[c.id]){seen[c.id]=1;out.push(c);ids.push(c.id);}}if(ids.length)sections.push({title:rowName(row),itemIds:ids});}const nav=CATS.map(n=>folder(source,"category:"+n.toLowerCase().replace(/\s+/g,"-"),n));nav.forEach(f=>out.push(f));sections.push({title:"Browse categories",itemIds:nav.map(f=>f.id)});return{items:out,sections,nextCursor:null}; }
 async function search(q,page) { return request("POST","/subject/search",{}, {keyword:q,page,perPage:PAGE},45000); }
 function parseItem(itemId) { const p=str(itemId).split(":");if(p.length<3||p[0]!=="john"||!safeId(p[1]))fail("invalid_path","Invalid John title reference");return{id:p[1],slug:p.slice(2).join(":")}; }
-function detailData(r) { const d=unwrap(r);return d.subject||d.subjectDetail||d.detail||d; }
+function detailData(r) { const d=unwrap(r),s=d.subject||d.subjectDetail||d.detail||d;return d.resource&&s&&typeof s==="object"?Object.assign({},s,{resource:d.resource,metadata:d.metadata||s.metadata}):s; }
 async function getDetail(p) { return detailData(await request("GET","/detail",{detailPath:p.slug},null,180000)); }
-function seasons(d) { const raw=arr(pick(d,["seasons","seasonList"],[])),out=[];for(let i=0;i<raw.length;i++){const s=raw[i],sn=Number(pick(s,["se","seasonNumber","season","number"],i+1)),eps=arr(pick(s,["episodes","episodeList","list"],[])),list=[];for(let j=0;j<eps.length;j++){const e=eps[j];list.push({season:sn,episode:Number(pick(e,["ep","episodeNumber","episode","number"],j+1)),title:str(pick(e,["title","name"],"Episode "+(j+1)))});}if(list.length)out.push({season:sn,episodes:list});}return out; }
+function seasons(d) { const raw=arr(pick(d,["seasons","seasonList"],pick(d&&d.resource,["seasons","seasonList"],[]))),out=[];for(let i=0;i<raw.length;i++){const s=raw[i],sn=Number(pick(s,["se","seasonNumber","season","number"],i+1)),eps=arr(pick(s,["episodes","episodeList","list"],[])),list=[];for(let j=0;j<eps.length;j++){const e=eps[j];list.push({season:sn,episode:Number(pick(e,["ep","episodeNumber","episode","number"],j+1)),title:str(pick(e,["title","name"],"Episode "+(j+1)))});}if(!list.length){const max=Number(pick(s,["maxEp","episodeCount","totalEpisodes"],0));for(let j=1;j<=Math.min(max,500);j++)list.push({season:sn,episode:j,title:"Episode "+j});}if(list.length)out.push({season:sn,episodes:list});}return out; }
 async function episodeBrowse(source,p) { const d=await getDetail(p),ss=seasons(d),out=[];for(let i=0;i<ss.length;i++)for(let j=0;j<ss[i].episodes.length;j++){const e=ss[i].episodes[j],id="john:"+p.id+":"+p.slug+":s"+e.season+"e"+e.episode;out.push({id,reference:{sourceInstanceId:source,itemId:id},title:e.title,kind:"video",playbackModes:["video"],subtitle:"Season "+e.season+" · Episode "+e.episode,artwork:cover(d)||null,artworkAspect:"poster",durationMs:null,playable:true,resumePositionMs:0});}if(!out.length)fail("unsupported","MovieBox returned no episode list for this series");return{items:out,sections:[],nextCursor:null}; }
 function episodeParts(id) { const m=/:s(\d+)e(\d+)$/.exec(id);return m?{base:id.slice(0,m.index),season:Number(m[1]),episode:Number(m[2])}:{base:id,season:0,episode:0}; }
-export async function browse(a) { const source=a.sourceInstanceId,parent=a.parent==null?null:str(a.parent),q=str(a.query||"");if(q){const clean=q.replace(/[\u0000-\u001f]/g," ").replace(/\s+/g," ").trim().slice(0,100);if(!clean)return{items:[],sections:[],nextCursor:null};const key="search:"+clean,page=cursorPage(a.cursor,key);return pageResult(await search(clean,page),source,key,page);}if(parent===null)return home(source);if(parent.indexOf("john:")===0)return episodeBrowse(source,parseItem(parent));if(parent.indexOf("category:")===0){const name=parent.slice(9).replace(/-/g," "),page=cursorPage(a.cursor,parent);return pageResult(await search(name,page),source,parent,page,/tv|short drama|animation/i.test(name)?"series":null);}fail("invalid_path","Unknown John catalogue location"); }
-function streams(r) { const d=unwrap(r),raw=arr(pick(d,["streams","streamList","sources","list"],[])),out=[];for(let i=0;i<raw.length;i++){const s=raw[i],url=str(pick(s,["url","playUrl","resourceLink"],""));if(!/^https?:\/\//i.test(url))continue;const q=str(pick(s,["resolutions","resolution","quality","name"],"Source "+(i+1))),fmt=str(pick(s,["format","type","mimeType"],"")).toLowerCase(),mime=/m3u8|hls/.test(fmt+url)?"application/vnd.apple.mpegurl":/mpd|dash/.test(fmt+url)?"application/dash+xml":/mp4/.test(fmt+url)?"video/mp4":null;out.push({url,quality:q,mimeType:mime,headers:s.headers&&typeof s.headers==="object"?s.headers:undefined,captions:pick(s,["captions","subtitles"],null)});}return out; }
+export async function browse(a) { const source=a.sourceInstanceId,parent=a.parent==null?null:str(a.parent),q=str(a.query||"");if(q){const clean=q.replace(/[\u0000-\u001f]/g," ").replace(/\s+/g," ").trim().slice(0,100);if(!clean)return{items:[],sections:[],nextCursor:null};const key="search:"+clean,page=cursorPage(a.cursor,key);return pageResult(await search(clean,page),source,key,page);}if(parent===null)return home(source);if(parent.indexOf("john:")===0)return episodeBrowse(source,parseItem(parent));if(parent.indexOf("category:")===0){const name=categoryLabel(parent),page=cursorPage(a.cursor,parent);return categoryResults(source,parent,page);}fail("invalid_path","Unknown John catalogue location"); }
+function streams(r) { const d=unwrap(r),raw=arr(pick(d,["streams","streamList","sources","list"],[])),out=[];for(let i=0;i<raw.length;i++){const s=raw[i],url=str(pick(s,["url","playUrl","resourceLink"],""));if(!/^https?:\/\//i.test(url))continue;const q=str(pick(s,["resolutions","resolution","quality","name"],"Source "+(i+1))),rawFormat=str(pick(s,["format","type","mimeType"],"")),fmt=rawFormat.toLowerCase(),mime=/m3u8|hls/.test(fmt+url)?"application/vnd.apple.mpegurl":/mpd|dash/.test(fmt+url)?"application/dash+xml":/mp4/.test(fmt+url)?"video/mp4":null;out.push({id:str(pick(s,["id","streamId"],"")),format:rawFormat,url,quality:q,mimeType:mime,headers:s.headers&&typeof s.headers==="object"?s.headers:undefined,captions:pick(s,["captions","subtitles"],null)});}return out; }
 function captions(r) { const d=unwrap(r),raw=arr(pick(d,["captions","subtitles","list","items"],[])),out=[];for(let i=0;i<raw.length;i++){const s=raw[i],url=str(pick(s,["url","downloadUrl","subtitleUrl"],""));if(/^https?:\/\//i.test(url))out.push({title:str(pick(s,["lanName","languageName","title","name"],"Subtitle")),language:str(pick(s,["lan","languageCode","lang"],""))||null,url});}return out; }
-async function play(p,se,ep) { const domain=await getPlayerDomain(),referer=domain+"/spa/videoPlayPage/movies/"+p.slug+"?id="+enc(p.id)+"&type=%2Fmovie%2Fdetail&detailSe="+se+"&detailEp="+ep+"&lang=en";return request("GET","/subject/play",{subjectId:p.id,se,ep,detailPath:p.slug,host:"moviebox.ph"},null,0,{Referer:referer,Origin:domain}); }
+async function play(p,se,ep) { for(let attempt=0;attempt<2;attempt++){const domain=await getPlayerDomain(),referer=domain+"/spa/videoPlayPage/movies/"+p.slug+"?id="+enc(p.id)+"&type=%2Fmovie%2Fdetail&detailSe="+se+"&detailEp="+ep+"&lang=en";try{return await request("GET","/subject/play",{subjectId:p.id,se,ep,detailPath:p.slug,host:API_HOST},null,0,{Referer:referer,Origin:domain});}catch(e){if(attempt||e.code==="authentication_required")throw e;playerDomain="";playerDomainUntil=0;}}fail("connection_failed","MovieBox playback resolution failed after refreshing its player domain."); }
 function sortStreams(a) { a.sort((x,y)=>{const rank=q=>/1080/.test(q)?4:/720/.test(q)?3:/480/.test(q)?2:/360/.test(q)?1:0;return rank(y.quality)-rank(x.quality);});return a; }
-export async function resolve(a) { const ep=episodeParts(str(a.itemId)),p=parseItem(ep.base),r=await play(p,ep.season,ep.episode),ss=sortStreams(streams(r));if(!ss.length)fail("unsupported","MovieBox returned no directly playable stream for this title or episode.");const n=Number(a.options&&a.options.mediaIndex||1)-1,s=ss[n]||ss[0],out={url:s.url,canDownload:/^https?:\/\//i.test(s.url)&&!/\.m3u8(?:$|\?)/i.test(s.url)};if(s.mimeType)out.mimeType=s.mimeType;if(s.headers)out.headers=s.headers;const caps=captions({data:{list:pick(unwrap(r),["captions","subtitles"],s.captions||[])}});if(caps.length)out.subtitles=caps;return out; }
+export async function resolve(a) { const ep=episodeParts(str(a.itemId)),p=parseItem(ep.base),r=await play(p,ep.season,ep.episode),ss=sortStreams(streams(r));if(!ss.length)fail("unsupported","MovieBox returned no directly playable stream for this title or episode.");const n=Number(a.options&&a.options.mediaIndex||1)-1,s=ss[n]||ss[0],out={url:s.url,canDownload:/^https?:\/\//i.test(s.url)&&!/\.m3u8(?:$|\?)/i.test(s.url)};if(s.mimeType)out.mimeType=s.mimeType;if(s.headers)out.headers=s.headers;let capRows=pick(unwrap(r),["captions","subtitles"],s.captions||[]);if(s.id){try{const cr=await request("GET","/subject/caption",{format:s.format||"MP4",id:s.id,subjectId:p.id,detailPath:p.slug},null,30000);capRows=pick(unwrap(cr),["captions"],capRows);}catch(_){}}const caps=captions({data:{list:capRows}});if(caps.length)out.subtitles=caps;return out; }
 export async function details(a) { const p=parseItem(str(a.itemId).replace(/:s\d+e\d+$/,"")),d=await getDetail(p),g=genres(d),cast=arr(pick(d,["staffList","cast","actors","stars"],[])).map(x=>typeof x==="object"?str(pick(x,["name","title"],"")):str(x)).filter(Boolean).slice(0,10),y=str(pick(d,["releaseDate","release_date","year"],"")).match(/(?:18|19|20)\d{2}/),rating=str(pick(d,["imdbRatingValue","imdbRating","rating"],"")),facts=[y?y[0]:"",str(pick(d,["countryName","country","region"],"")),g.join(" · "),rating?"IMDb "+rating:"",cast.length?"Cast: "+cast.join(", "):""].filter(Boolean).join(" · "),synopsis=str(pick(d,["description","synopsis","introduction","summary"],""));let versions=[];try{versions=sortStreams(streams(await play(p,0,0))).map((s,i)=>({index:i+1,title:s.quality||"Source "+(i+1),streams:[]}));}catch(_){}return{title:title(d)||p.id,summary:[facts,synopsis].filter(Boolean).join("\n\n")||null,durationMs:duration(d),episodeCount:seasons(d).reduce((n,s)=>n+s.episodes.length,0)||undefined,versions}; }
 export async function related(a) { const p=parseItem(str(a.itemId).replace(/:s\d+e\d+$/,"")),parent="related:"+p.id,page=cursorPage(a.cursor,parent),d=await getDetail(p),g=genres(d),q=g.length?g[0]:title(d),r=pageResult(await search(q,page),a.sourceInstanceId,parent,page);r.items=r.items.filter(x=>x.reference.itemId.indexOf("john:"+p.id+":")!==0);return r; }
-export function clearProviderCache(){cache.clear();inFlight.clear();}
-export function clearProviderSession(){clearSession();playerDomain="";playerDomainUntil=0;bootstrapPromise=null;cache.clear();inFlight.clear();bridgeProbed=false;bridgeHeadersAvailable=false;bridgeResponseShape="unknown";}
+export function clearProviderCache(){cache.clear();inFlight.clear();Object.keys(CAT_FILTERS).forEach(k=>delete CAT_FILTERS[k]);}
+export function clearProviderSession(){clearSession();playerDomain="";playerDomainUntil=0;bootstrapPromise=null;cache.clear();inFlight.clear();Object.keys(CAT_FILTERS).forEach(k=>delete CAT_FILTERS[k]);bridgeProbed=false;bridgeHeadersAvailable=false;bridgeResponseShape="unknown";}
 
-export async function diagnoseBridge() {
-  const report={bridge:{headersAvailable:false,responseShape:"unknown",probed:false},bootstrap:{ok:false,hasXUser:false,tokenLength:0,error:null},playerDomain:{ok:false,domain:null,error:null},play:{ok:false,streamCount:0,error:null}};
+export async function diagnoseBridge(options={}) {
+  const itemId=str(options&&options.itemId),report={bridge:{headersAvailable:false,responseShape:"unknown",probed:false},bootstrap:{ok:false,hasXUser:false,tokenLength:0,error:null},playerDomain:{ok:false,domain:null,error:null},play:{attempted:!!itemId,ok:false,streamCount:0,error:null,reason:itemId?null:"item_id_required"}};
   try{await probeBridge();}catch(e){report.bridge.error=str(e&&e.message||e);}
   report.bridge.probed=bridgeProbed;report.bridge.headersAvailable=bridgeHeadersAvailable;report.bridge.responseShape=bridgeResponseShape;
-  try{
-    await bootstrapGuestSession();
-    report.bootstrap.ok=!!bearerToken;report.bootstrap.hasXUser=bridgeHeadersAvailable;report.bootstrap.tokenLength=bearerToken.length;
-  }catch(e){report.bootstrap.error=str(e&&e.message||e);}
-  if(bearerToken){
-    try{
-      const domain=await getPlayerDomain();report.playerDomain.ok=true;report.playerDomain.domain=domain;
-    }catch(e){report.playerDomain.error=str(e&&e.message||e);}
-  }
-  if(bearerToken&&report.playerDomain.domain){
-    try{
-      const p={id:"test",slug:"test"};const referer=report.playerDomain.domain+"/spa/videoPlayPage/movies/test?id=test&type=%2Fmovie%2Fdetail&detailSe=0&detailEp=0&lang=en";
-      const r=await request("GET","/subject/play",{subjectId:"test",se:0,ep:0,detailPath:"test",host:"moviebox.ph"},null,0,{Referer:referer,Origin:report.playerDomain.domain});
-      const ss=streams(r);report.play.ok=ss.length>0;report.play.streamCount=ss.length;
-    }catch(e){report.play.error=str(e&&e.message||e);}
-  }
+  try{await bootstrapGuestSession();report.bootstrap.ok=!!bearerToken;report.bootstrap.hasXUser=!!bearerToken&&bridgeHeadersAvailable;report.bootstrap.tokenLength=bearerToken.length;}catch(e){report.bootstrap.error=str(e&&e.message||e);}
+  if(bearerToken){try{const domain=await getPlayerDomain();report.playerDomain.ok=true;report.playerDomain.domain=domain;}catch(e){report.playerDomain.error=str(e&&e.message||e);}}
+  if(itemId&&bearerToken&&report.playerDomain.domain){try{const ep=episodeParts(itemId),p=parseItem(ep.base),r=await play(p,ep.season,ep.episode),ss=streams(r);report.play.ok=ss.length>0;report.play.streamCount=ss.length;if(!ss.length)report.play.reason="upstream_returned_no_streams";}catch(e){report.play.error=str(e&&e.message||e);}}
+  else if(itemId&&!bearerToken)report.play.reason="guest_session_unavailable";
+  else if(itemId&&!report.playerDomain.ok)report.play.reason="player_domain_unavailable";
   return report;
 }
 export function bridgeStatus(){return{probed:bridgeProbed,headersAvailable:bridgeHeadersAvailable,responseShape:bridgeResponseShape,hasBearer:!!bearerToken,hasPlayerDomain:!!playerDomain};}

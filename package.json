@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --max-old-space-size=128 test-session.mjs",
+    "test": "node --max-old-space-size=128 test.js",
     "check": "node --check john.js"
   }
 }
