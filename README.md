@@ -1,4 +1,4 @@
-# UniFiles John — v1.0.4 (live MovieBox H5 integration)
+# UniFiles John — v1.0.5 (live MovieBox H5 integration)
 
 John is a separate UniFiles Media Provider API v2 plugin (`id: john`) for MovieBox/AOneRoom. The existing Internet Archive provider (`movies`) remains separate. Midnight remains included; trailers are not exposed or played. The live site resolved to `movieboxhd.net`. A title page navigation in the public site redirected to an unrelated external sports domain during inspection; John never opens site pages or follows that redirect, and only permits the H5 BFF and manifest-declared media hosts.
 
@@ -6,7 +6,7 @@ John is a separate UniFiles Media Provider API v2 plugin (`id: john`) for MovieB
 
 The H5 BFF uses an upstream-issued Bearer JWT. John now:
 
-- Calls `/home?host=movieboxhd.net` to bootstrap the guest session.
+- Calls `/home-v2?host=movieboxhd.net` to bootstrap the guest session and load the smaller current home response.
 - Reads the upstream-issued token from the `x-user` response header (JSON object containing `token`).
 - Sends `Authorization: Bearer <token>` on subsequent API requests.
 - Accepts token rotation from later `x-user` response headers.
@@ -18,7 +18,7 @@ The H5 BFF uses an upstream-issued Bearer JWT. John now:
 
 The current site bundle and live H5 requests established these paths (MovieBox may change its private API at any time):
 
-- `GET /home?host=movieboxhd.net` — guest bootstrap (`x-user`) and current `data.operatingList` shelves.
+- `GET /home-v2?host=movieboxhd.net` — compact guest bootstrap (`x-user`) and current `data.operatingList` shelves. John uses this instead of the larger `/home` response.
 - `GET /filter?channelId=1|2` — filter metadata for Movie and Series.
 - `POST /subject/filter` — channel catalogue, using page/perPage, channelId, genre/country/year/classify/sort fields.
 - `POST /subject/search` — keyword/page/perPage search.
@@ -36,7 +36,7 @@ Current category routing: Movies and TV use channel 1/2 filters; Animation, Shor
 
 Against the public H5 BFF via a local fetch-backed host adapter (not inside UniFiles): home returned shelves; search/suggestions, filter metadata, category results, details, series episodes, player-domain discovery, movie/episode playback, stream qualities, and captions returned success. Sample movie had 3 MP4 variants and 12 captions; sample series had 2 episodes and resolved episode 1. This proves current direct API behavior from this sandbox, not the UniFiles bridge behavior or actual UniFiles player compatibility. No actual player render, external playback, resume state, downloads, HLS/DASH playback, watchlist, or persistent history was verified.
 
-## Bridge diagnostics (v1.0.4)
+## Bridge diagnostics (v1.0.5)
 
 `diagnoseBridge({itemId:"john:<subjectId>:<detailPath>"})` probes header exposure and uses the supplied real title reference for playback resolution. It returns no token/cookie value. Do not run playback diagnostics with a fabricated title. `bridgeStatus()` reports current in-memory capability state. The diagnostic's response envelope still needs an actual UniFiles runtime check.
 
@@ -51,10 +51,10 @@ The host HTTP bridge must expose response headers through the result of `host.ht
 
 The offline suite covers catalogue, categories, Midnight, search, detail metadata, real season schema, playback Referer, stream selection, captions, header shapes, token rotation and failure diagnostics. `live-integration.mjs` exercises public MovieBox requests through a fetch-backed host adapter; it is useful for API regressions but does not certify the installed UniFiles bridge/player.
 
-## Release target
+## Release
 
 - Provider ID: `john`
-- Version: `1.0.4` (repository files only; release asset has not been published)
+- Version: `1.0.5`
 - UniFiles API: `2`
-- SHA-256 (`john.js`): `d9659913b5e036b305186b3397e90c696a5bc1a7f137618c2462f4d9c22fa7ac`
-- Planned release asset target: `https://github.com/cedrickfavour2000-source/John2/releases/download/v1.0.4/john.js` (not yet published).
+- SHA-256 (`john.js`): `c42ae54f85921ff30230a68b044c554693fb565b1e5d62becba177073d5b90b0`
+- Install manifest: `https://github.com/cedrickfavour2000-source/John2/releases/download/v1.0.5/manifest.json`

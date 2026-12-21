@@ -9,7 +9,7 @@ let domainRejected = false;
 globalThis.host = { http: { json: async (request) => {
   calls.push(request);
   const url = request.url;
-  if (url.includes('/home?')) {
+  if (url.includes('/home?') || url.includes('/home-v2?')) {
     return { status: 200, headers: { 'x-user': JSON.stringify({ token: homeToken }) }, data: { sections: [] } };
   }
   if (url.includes('/filter?')) return {status:200,headers:{},data:{code:0,data:{filterItemsData:{typeList:[{items:[{filterType:'genre',filterVals:[{id:'All',name:'All'},{id:'Animation',name:'Animation'}]}]}]}}}};
@@ -50,7 +50,7 @@ assert.equal(rotatedPlay.headers.Authorization, 'Bearer guest-B');
 clearProviderCache(); clearProviderSession(); calls.length = 0; rotateOnDomain = false; rejectFirstDomain = true; domainRejected = false; homeToken = 'guest-C';
 await browse({ sourceInstanceId: 'john-test', parent: null });
 await resolve({ itemId: 'john:123:sample-title' });
-assert.equal(calls.filter(x => x.url.includes('/home?')).length, 2, 'guest session re-bootstrapped once');
+assert.equal(calls.filter(x => x.url.includes('/home?') || x.url.includes('/home-v2?')).length, 2, 'guest session re-bootstrapped once');
 assert.equal(calls.filter(x => x.url.includes('/media-player/get-domain')).length, 2, 'failed request retried once');
 assert.equal(calls.find(x => x.url.includes('/media-player/get-domain') && x.headers.Authorization).headers.Authorization, 'Bearer guest-C');
 
@@ -83,7 +83,7 @@ const originalJson = globalThis.host.http.json;
 globalThis.host.http.json = async (request) => {
   calls.push(request);
   const url = request.url;
-  if (url.includes('/home?')) {
+  if (url.includes('/home?') || url.includes('/home-v2?')) {
     return { sections: [] }; // no status, no headers — body only
   }
   if (url.includes('/media-player/get-domain')) {
@@ -116,7 +116,7 @@ assert.equal(bridgeStatus().headersAvailable, false);
 clearProviderCache(); clearProviderSession(); calls.length = 0;
 globalThis.host.http.json = async request => {
   calls.push(request);
-  if (request.url.includes('/home?')) return {status:200,headers:{'x-user':JSON.stringify({token:'guest-F'})},data:{code:0,message:'ok',data:{operatingList:[{type:'SUBJECTS_MOVIE',title:'Popular Movie',subjects:[{subjectId:'90001',detailPath:'sample-home-title',title:'Home Fixture',subjectType:1,cover:{url:'https://img.aoneroom.com/poster.jpg'},releaseDate:'2026-01-01'}]}]}}};
+  if(request.url.includes('/home?')||request.url.includes('/home-v2?')) return {status:200,headers:{'x-user':JSON.stringify({token:'guest-F'})},data:{code:0,message:'ok',data:{operatingList:[{type:'SUBJECTS_MOVIE',title:'Popular Movie',subjects:[{subjectId:'90001',detailPath:'sample-home-title',title:'Home Fixture',subjectType:1,cover:{url:'https://img.aoneroom.com/poster.jpg'},releaseDate:'2026-01-01'}]}]}}};
   if (request.url.includes('/filter?')) return {status:200,headers:{},data:{code:0,data:{filterItemsData:{typeList:[{items:[{filterType:'genre',filterVals:[{id:'Animation',name:'Animation'}]}]}]}}}};
   if (request.url.includes('/subject/filter')) return {status:200,headers:{},data:{code:0,data:{items:[{subjectId:'92001',detailPath:'animation-fixture',title:'Animation Fixture',subjectType:1}],pager:{hasMore:false}}}};
   if(request.url.includes('/tab-operating?')) return {status:200,headers:{},data:{code:0,data:{operatingList:[{type:'BANNER',title:'Banner',subjects:[]},{type:'CUSTOM',title:'Join Us',subjects:[]},{type:'SUBJECTS_MOVIE',title:'Midnight Shelf',subjects:[{subjectId:'94001',detailPath:'midnight-fixture',title:'Midnight Fixture',subjectType:1}]}]}}};
@@ -140,7 +140,7 @@ globalThis.host.http.json = originalJson;
 clearProviderCache(); clearProviderSession(); calls.length = 0;
 globalThis.host.http.json = async request => {
   calls.push(request);
-  if(request.url.includes('/home?')) return {status:200,headers:{'x-user':JSON.stringify({token:'guest-series'})},data:{code:0,data:{operatingList:[]}}};
+  if(request.url.includes('/home?')||request.url.includes('/home-v2?')) return {status:200,headers:{'x-user':JSON.stringify({token:'guest-series'})},data:{code:0,data:{operatingList:[]}}};
   if(request.url.includes('/detail?')) return {status:200,headers:{},data:{code:0,data:{subject:{subjectId:'93001',detailPath:'series-fixture',title:'Series Fixture',subjectType:2},resource:{seasons:[{se:1,maxEp:2,allEp:'',resolutions:[{resolution:480,epNum:2}]}]}}}};
   return {status:200,headers:{},data:{code:0,data:{}}};
 };
@@ -153,7 +153,7 @@ globalThis.host.http.json = originalJson;
 clearProviderCache(); clearProviderSession(); calls.length = 0;
 globalThis.host.http.json = async request => {
   calls.push(request);
-  if(request.url.includes('/home?')) return {status:200,headers:[{name:'x-user',value:JSON.stringify({token:'guest-array'})}],data:{code:0,data:{operatingList:[]}}};
+  if(request.url.includes('/home?')||request.url.includes('/home-v2?')) return {status:200,headers:[{name:'x-user',value:JSON.stringify({token:'guest-array'})}],data:{code:0,data:{operatingList:[]}}};
   return {status:200,headers:[],data:{code:0,data:'https://player.example.test'}};
 };
 await browse({sourceInstanceId:'john-test',parent:null});
@@ -166,7 +166,7 @@ clearProviderCache(); clearProviderSession(); calls.length = 0;
 let domains = 0, plays = 0;
 globalThis.host.http.json = async request => {
   calls.push(request);
-  if(request.url.includes('/home?')) return {status:200,headers:{'x-user':JSON.stringify({token:'guest-recover'})},data:{code:0,data:{operatingList:[]}}};
+  if(request.url.includes('/home?')||request.url.includes('/home-v2?')) return {status:200,headers:{'x-user':JSON.stringify({token:'guest-recover'})},data:{code:0,data:{operatingList:[]}}};
   if(request.url.includes('/media-player/get-domain')) return {status:200,headers:{},data:{code:0,data:++domains===1?'https://old-player.test':'https://new-player.test'}};
   if(request.url.includes('/subject/play?')) {plays++;if(plays===1)return {status:500,headers:{},data:{code:500,message:'temporary'}};return {status:200,headers:{},data:{code:0,data:{streams:[{id:'recovered',format:'MP4',resolutions:'720',url:'https://cdn.aoneroom.com/recovered.mp4'}]}}};}
   return {status:200,headers:{},data:{code:0,data:{}}};

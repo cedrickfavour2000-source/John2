@@ -16,7 +16,7 @@ const playFixture = { code: 0, data: { streams: [
 ] } };
 globalThis.host = { http: { json: async args => {
   calls.push(args);
-  if (args.url.includes('/home?')) return homeFixture;
+  if ((args.url.includes('/home?') || args.url.includes('/home-v2?'))) return homeFixture;
   if (args.url.includes('/subject/search')) return searchFixture;
   if (args.url.includes('/subject/caption?')) return {code:0,data:{captions:[{id:'c1',lanName:'English',lan:'en',url:'https://cdn.aoneroom.com/en.vtt'}]}};
   if (args.url.includes('/media-player/get-domain')) return {code:0,data:'https://player.example.test'};
@@ -66,11 +66,11 @@ assert.equal(midnight.items[0].title, 'Midnight Title');
 const source = fs.readFileSync(new URL('./john.js', import.meta.url), 'utf8');
 const manifest = JSON.parse(fs.readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
 const plugin = JSON.parse(fs.readFileSync(new URL('./plugin.json', import.meta.url), 'utf8'));
-assert.equal(manifest.id, 'john'); assert.equal(manifest.apiVersion, 2); assert.equal(manifest.version, '1.0.4');
+assert.equal(manifest.id, 'john'); assert.equal(manifest.apiVersion, 2); assert.equal(manifest.version, '1.0.5');
 assert.equal(plugin.id, manifest.id); assert.equal(plugin.apiVersion, manifest.apiVersion); assert.equal(plugin.version, manifest.version);
 assert.deepEqual(plugin.playbackHosts, manifest.playbackHosts);
 assert.equal(manifest.sha256, createHash('sha256').update(source).digest('hex'));
 assert.equal(fs.readFileSync(new URL('./dist/john.js', import.meta.url), 'utf8'), source);
 assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./dist/manifest.json', import.meta.url), 'utf8')), manifest);
 await import('./test-session.mjs');
-console.log('John v1.0.4 offline integration suite passed.');
+console.log('John v1.0.5 offline integration suite passed.');

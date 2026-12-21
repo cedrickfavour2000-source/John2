@@ -48,7 +48,7 @@ async function probeBridge() {
   bridgeProbed=true;
   try{
     if(!globalThis.host||!host.http||!host.http.json){bridgeHeadersAvailable=false;bridgeResponseShape="unknown";return false;}
-    const r=await host.http.json({url:API+"/home?host="+enc(API_HOST),method:"GET",headers:{Accept:"application/json","x-request-lang":"en","Origin":SITE_ORIGIN,"Referer":SITE_ORIGIN+"/"}});
+    const r=await host.http.json({url:API+"/home-v2?host="+enc(API_HOST),method:"GET",headers:{Accept:"application/json","x-request-lang":"en","Origin":SITE_ORIGIN,"Referer":SITE_ORIGIN+"/"}});
     // Check the raw response for headers before normalization wraps body-only shapes.
     const rawHeaders=r&&r.headers;
     bridgeHeadersAvailable=!!(rawHeaders&&(typeof rawHeaders.get==="function"||Object.keys(rawHeaders).length>0));
@@ -131,7 +131,7 @@ async function bootstrapGuestSession() {
   bootstrapPromise=(async()=>{
     // The public home feed is the normal guest-session bootstrap. Its response
     // may expose x-user containing the guest JWT; never synthesize a token.
-    const r=await rawRequest("GET","/home",{host:API_HOST},null,{Referer:SITE_ORIGIN+"/",Origin:SITE_ORIGIN});
+    const r=await rawRequest("GET","/home-v2",{host:API_HOST},null,{Referer:SITE_ORIGIN+"/",Origin:SITE_ORIGIN});
     checkError(r);
     return bearerToken;
   })();
@@ -143,7 +143,7 @@ async function request(method,path,params,body,ttl,extraHeaders) {
   const task=(async()=>{
     // Home itself bootstraps the token. All other API operations first obtain
     // the same upstream-issued guest token when the bridge exposes x-user.
-    if(path!=="/home"&&!bearerToken)await bootstrapGuestSession();
+    if(path!=="/home"&&path!=="/home-v2"&&!bearerToken)await bootstrapGuestSession();
     let r=await rawRequest(method,path,params,body,extraHeaders);
     if(invalidToken(r)&&path!=="/home"){
       bearerToken="";
@@ -186,7 +186,7 @@ function filterGenre(options,label){const f=options&&unwrap(options),groups=arr(
 async function midnightResults(source,parent,page){const r=await request("GET","/tab-operating",{tabId:"ONEROOM_MIDNIGHT",host:API_HOST},null,60000),rows=rowsFrom(r).filter(x=>!/^(BANNER|CUSTOM)$/.test(str(x.type)));const out=[],sections=[],seen={};for(const row of rows){const ids=[];for(const raw of rowItems(row)){const c=card(raw,source);if(c&&!seen[c.id]){seen[c.id]=1;out.push(c);ids.push(c.id);}}if(ids.length)sections.push({title:rowName(row),itemIds:ids});}return{items:out,sections,nextCursor:null};}
 async function categoryResults(source,parent,page){const name=categoryLabel(parent),label=CH_NAME[name]||name;if(label==="Midnight")return midnightResults(source,parent,page);const channels=label==="Movies"?[1]:label==="TV Series"?[2]:[1,2],out=[],seen={};let moreAny=false;for(const channel of channels){let options=CAT_FILTERS[channel];if(!options){try{options=await filterOptions(channel);CAT_FILTERS[channel]=options;}catch(_){options=null;}}const body={page,perPage:PAGE,channelId:channel,genre:"All",country:"All",year:"All",classify:"All",sort:"ForYou"};if(label!=="Movies"&&label!=="TV Series"){const genre=filterGenre(options,label);if(!genre)continue;body.genre=genre;}const r=await request("POST","/subject/filter",{},body,45000),pg=pageResult(r,source,parent,page,label==="TV Series"||channel===2?"series":null);moreAny=moreAny||!!pg.nextCursor;for(const c of pg.items)if(!seen[c.id]){seen[c.id]=1;out.push(c);}}return{items:out,sections:[],nextCursor:moreAny&&out.length?JSON.stringify({parent,page:page+1}):null};}
 const CATS=["Movies","TV Series","Animation","Short Dramas","Sports","Midnight"];
-async function home(source) { const r=await request("GET","/home",{host:API_HOST},null,90000),rows=rowsFrom(r),out=[],sections=[],seen={};for(let i=0;i<rows.length;i++){const row=rows[i],ids=[],raw=rowItems(row);for(let j=0;j<raw.length&&ids.length<20;j++){const c=card(raw[j],source);if(c&&!seen[c.id]){seen[c.id]=1;out.push(c);ids.push(c.id);}}if(ids.length)sections.push({title:rowName(row),itemIds:ids});}const nav=CATS.map(n=>folder(source,"category:"+n.toLowerCase().replace(/\s+/g,"-"),n));nav.forEach(f=>out.push(f));sections.push({title:"Browse categories",itemIds:nav.map(f=>f.id)});return{items:out,sections,nextCursor:null}; }
+async function home(source) { const r=await request("GET","/home-v2",{host:API_HOST},null,90000),rows=rowsFrom(r),out=[],sections=[],seen={};for(let i=0;i<rows.length;i++){const row=rows[i],ids=[],raw=rowItems(row);for(let j=0;j<raw.length&&ids.length<20;j++){const c=card(raw[j],source);if(c&&!seen[c.id]){seen[c.id]=1;out.push(c);ids.push(c.id);}}if(ids.length)sections.push({title:rowName(row),itemIds:ids});}const nav=CATS.map(n=>folder(source,"category:"+n.toLowerCase().replace(/\s+/g,"-"),n));nav.forEach(f=>out.push(f));sections.push({title:"Browse categories",itemIds:nav.map(f=>f.id)});return{items:out,sections,nextCursor:null}; }
 async function search(q,page) { return request("POST","/subject/search",{}, {keyword:q,page,perPage:PAGE},45000); }
 function parseItem(itemId) { const p=str(itemId).split(":");if(p.length<3||p[0]!=="john"||!safeId(p[1]))fail("invalid_path","Invalid John title reference");return{id:p[1],slug:p.slice(2).join(":")}; }
 function detailData(r) { const d=unwrap(r),s=d.subject||d.subjectDetail||d.detail||d;return d.resource&&s&&typeof s==="object"?Object.assign({},s,{resource:d.resource,metadata:d.metadata||s.metadata}):s; }

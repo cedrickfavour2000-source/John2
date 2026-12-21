@@ -1,7 +1,7 @@
 {
   "id": "john",
   "name": "John",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "apiVersion": 2,
   "capabilities": [
     "http"
@@ -32,6 +32,6 @@
     "*.moviebox.ph",
     "*.moviebox.ng"
   ],
-  "entry": "https://github.com/cedrickfavour2000-source/John2/releases/download/v1.0.4/john.js",
-  "sha256": "d9659913b5e036b305186b3397e90c696a5bc1a7f137618c2462f4d9c22fa7ac"
+  "entry": "https://github.com/cedrickfavour2000-source/John2/releases/download/v1.0.5/john.js",
+  "sha256": "c42ae54f85921ff30230a68b044c554693fb565b1e5d62becba177073d5b90b0"
 }
