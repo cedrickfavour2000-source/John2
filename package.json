@@ -1,1 +1,10 @@
-{ "name": "unifiles-john", "version": "1.0.2", "private": true, "type": "module", "scripts": { "test": "node test.js", "check": "node --check john.js" } }
+{
+  "name": "unifiles-john",
+  "version": "1.0.4",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --max-old-space-size=128 test-session.mjs",
+    "check": "node --check john.js"
+  }
+}

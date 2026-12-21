@@ -1,7 +1,7 @@
 {
   "id": "john",
   "name": "John",
-  "version": "1.0.2",
+  "version": "1.0.4",
   "apiVersion": 2,
   "capabilities": [
     "http"
@@ -12,9 +12,8 @@
   "playbackHosts": [
     "*.aoneroom.com",
     "*.aoneroom.net",
-    "*.hakunaymatata.com",
-    "*.moviebox.ph",
-    "*.moviebox.ng"
+    "*.moviebox.ng",
+    "*.moviebox.ph"
   ],
   "mediaCapabilities": {
     "audio": false,

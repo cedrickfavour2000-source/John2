@@ -2,8 +2,21 @@
 // Direct H5 BFF adapter. No trailer handling, token scraping, fingerprint spoofing,
 // bot-check evasion, DRM defeat, or access-control bypass.
 const API = "https://h5-api.aoneroom.com/wefeed-h5api-bff";
-const PAGE = 20, MAX_PAGE = 500, CACHE_LIMIT = 100;
+const PAGE = 24, MAX_PAGE = 500, CACHE_LIMIT = 100;
 const cache = new Map(), inFlight = new Map();
+// Runtime-only MovieBox guest session. The H5 BFF returns its guest JWT in
+// the x-user response header; subsequent calls use Authorization: Bearer <token>.
+// Cookies are retained only as ancillary transport state when the bridge exposes them.
+const cookieJar = new Map();
+const SESSION_HOST = "h5-api.aoneroom.com";
+let bearerToken = "";
+let playerDomain = "";
+let playerDomainUntil = 0;
+let bootstrapPromise = null;
+// Bridge capability state — probed on first request, never assumed.
+let bridgeProbed = false;
+let bridgeHeadersAvailable = false;
+let bridgeResponseShape = "unknown"; // "full" | "body-only" | "unknown"
 const fail = (code, message) => { throw Object.assign(new Error(message), { code }); };
 const str = v => typeof v === "string" ? v.trim() : v == null ? "" : String(v).trim();
 const arr = v => Array.isArray(v) ? v : v == null ? [] : [v];
@@ -14,13 +27,133 @@ function qs(o) { const a=[]; Object.keys(o||{}).forEach(k=>{const v=o[k];if(v!==
 function cacheGet(k) { const h=cache.get(k);if(!h||h.until<=Date.now()){cache.delete(k);return null;}cache.delete(k);cache.set(k,h);return h.value; }
 function cacheSet(k,v,ttl) { cache.set(k,{value:v,until:Date.now()+ttl});while(cache.size>CACHE_LIMIT)cache.delete(cache.keys().next().value); }
 function unwrap(r) { let d=r&&r.data!==undefined?r.data:r;if(d&&d.data!==undefined&&!Array.isArray(d.data))d=d.data;return d||{}; }
-function checkError(r) { const d=r&&r.data!==undefined?r.data:r;const c=Number(pick(d,["code","statusCode"],0));if(c===401||c===403)fail("authentication_required","MovieBox refused this request. An authorised MovieBox session may be required.");if(c&&c!==200)fail("connection_failed",str(pick(d,["message","msg"],"MovieBox API error "+c))); }
-async function request(method,path,params,body,ttl,extraHeaders) {
-  const url=API+path+qs(params), key=method+":"+url+(body?":"+JSON.stringify(body):"");
-  const hit=cacheGet(key);if(hit!==null)return hit;if(inFlight.has(key))return inFlight.get(key);
+function responseHeader(r,name) {
+  const h=r&&r.headers;if(!h)return null;const wanted=name.toLowerCase();
+  if(typeof h.get==="function")return h.get(name)||h.get(wanted)||null;
+  const keys=Object.keys(h);for(let i=0;i<keys.length;i++)if(keys[i].toLowerCase()===wanted)return h[keys[i]];
+  return null;
+}
+function normalizeResponse(r) {
+  if(!r)return r;
+  // Already a full response: {status, headers, data}
+  if(r.status!==undefined||r.headers!==undefined||r.data!==undefined)return r;
+  // Bridge returned parsed body only — wrap it, mark headers as unavailable.
+  return{status:200,headers:{},data:r};
+}
+async function probeBridge() {
+  if(bridgeProbed)return bridgeHeadersAvailable;
+  bridgeProbed=true;
+  try{
+    if(!globalThis.host||!host.http||!host.http.json){bridgeHeadersAvailable=false;bridgeResponseShape="unknown";return false;}
+    const r=await host.http.json({url:API+"/home?host=moviebox.ph",method:"GET",headers:{Accept:"application/json","x-request-lang":"en","Origin":"https://moviebox.ph","Referer":"https://moviebox.ph"}});
+    // Check the raw response for headers before normalization wraps body-only shapes.
+    const rawHeaders=r&&r.headers;
+    bridgeHeadersAvailable=!!(rawHeaders&&(typeof rawHeaders.get==="function"||Object.keys(rawHeaders).length>0));
+    bridgeResponseShape=rawHeaders!==undefined?"full":"body-only";
+    const nr=normalizeResponse(r);
+    captureSession(nr);
+  }catch(e){
+    bridgeHeadersAvailable=false;bridgeResponseShape="unknown";
+  }
+  return bridgeHeadersAvailable;
+}
+function setCookieLines(value) {
+  if(!value)return[];if(Array.isArray(value))return value.map(str).filter(Boolean);
+  const text=str(value);if(!text)return[];
+  // A combined Set-Cookie header can contain commas in Expires. Split only
+  // where a new cookie pair begins, not on the Expires date comma.
+  return text.split(/,(?=\s*[^;,=\s]+=[^;,]*)/g).map(x=>x.trim()).filter(Boolean);
+}
+function captureBearer(r) {
+  const raw=responseHeader(r,"x-user");if(!raw)return;
+  try { const parsed=typeof raw==="string"?JSON.parse(raw):raw;const token=parsed&&typeof parsed.token==="string"?parsed.token:"";if(token)bearerToken=token; } catch(_) {}
+}
+function invalidToken(r) {
+  const status=Number(pick(r,["status","statusCode","httpStatus"],0));
+  const d=r&&r.data!==undefined?r.data:r;
+  const code=Number(pick(d,["code","statusCode"],0));
+  const message=str(pick(d,["message","msg","error"],"")).toLowerCase();
+  return status===401||code===401||((status===400||code===400)&&message.indexOf("invalid token")>=0);
+}
+function captureSession(r) {
+  captureBearer(r);
+  const raw=responseHeader(r,"set-cookie");if(!raw)return;
+  const lines=setCookieLines(raw),now=Date.now();
+  for(let i=0;i<lines.length;i++){
+    const parts=lines[i].split(";"),pair=parts.shift(),at=pair.indexOf("=");if(at<=0)continue;
+    const name=pair.slice(0,at).trim(),value=pair.slice(at+1).trim();if(!name)continue;
+    let domain=SESSION_HOST,path="/",expires=0,remove=value==="";
+    for(let j=0;j<parts.length;j++){
+      const bit=parts[j].trim(),eq=bit.indexOf("="),k=(eq<0?bit:bit.slice(0,eq)).toLowerCase(),v=eq<0?"":bit.slice(eq+1).trim();
+      if(k==="domain")domain=v.replace(/^\./,"").toLowerCase();
+      else if(k==="path"&&v)path=v;
+      else if(k==="max-age"){const seconds=Number(v);if(Number.isFinite(seconds)){if(seconds<=0)remove=true;else expires=now+seconds*1000;}}
+      else if(k==="expires"&&!expires){const t=Date.parse(v);if(Number.isFinite(t)){expires=t;if(t<=now)remove=true;}}
+    }
+    // Only retain cookies scoped to the MovieBox/AOneRoom API parent domain.
+    if(domain!=="aoneroom.com"&&domain!==SESSION_HOST)continue;
+    const key=domain+"|"+path+"|"+name;if(remove)cookieJar.delete(key);else cookieJar.set(key,{name,value,domain,path,expires});
+  }
+}
+function sessionCookieHeader() {
+  const now=Date.now(),out=[];for(const [key,c] of cookieJar){if(c.expires&&c.expires<=now){cookieJar.delete(key);continue;}if(c.domain===SESSION_HOST||c.domain==="aoneroom.com")out.push(c.name+"="+c.value);}
+  return out.join("; ");
+}
+function clearSession() { cookieJar.clear(); bearerToken=""; }
+function checkError(r) {
+  const status=Number(pick(r,["status","statusCode","httpStatus"],0));
+  const d=r&&r.data!==undefined?r.data:r,c=Number(pick(d,["code","statusCode"],0)),effective=status||c;
+  if(effective===401||effective===403){if(effective===401)clearSession();fail("authentication_required",effective===401?"MovieBox rejected or expired John's session (HTTP 401). A supported sign-in or session renewal is required.":"MovieBox denied this request (HTTP 403). The session may lack permission or the upstream may require an additional supported authorization step.");}
+  if(effective&&effective!==200)fail("connection_failed",str(pick(d,["message","msg"],"MovieBox API error "+effective)));
+}
+async function rawRequest(method,path,params,body,extraHeaders) {
   if(!globalThis.host||!host.http||!host.http.json)fail("connection_failed","UniFiles HTTP capability is unavailable");
-  const task=(async()=>{let r;try{const a={url,method,headers:Object.assign({Accept:"application/json","Content-Type":"application/json","x-request-lang":"en","x-client-info":"{\"timezone\":\"UTC\"}"},extraHeaders||{})};if(body!==undefined&&body!==null)a.body=JSON.stringify(body);r=await host.http.json(a);}catch(e){throw Object.assign(new Error("MovieBox request failed: "+str(e&&e.message||e)),{code:"connection_failed",cause:e});}if(r==null)fail("connection_failed","MovieBox returned an empty response");checkError(r);if(ttl)cacheSet(key,r,ttl);return r;})();
+  const url=API+path+qs(params),headers=Object.assign({Accept:"application/json","Content-Type":"application/json","x-request-lang":"en","x-client-info":"{\"timezone\":\"UTC\"}"},extraHeaders||{});
+  if(bearerToken&&!headers.Authorization&&!headers.authorization)headers.Authorization="Bearer "+bearerToken;
+  const cookie=sessionCookieHeader();if(cookie&&!headers.Cookie&&!headers.cookie)headers.Cookie=cookie;
+  const a={url,method,headers};if(body!==undefined&&body!==null)a.body=JSON.stringify(body);
+  let r;try{r=await host.http.json(a);}catch(e){throw Object.assign(new Error("MovieBox request failed: "+str(e&&e.message||e)),{code:"connection_failed",cause:e});}
+  if(r==null)fail("connection_failed","MovieBox returned an empty response");
+  r=normalizeResponse(r);
+  captureSession(r);return r;
+}
+async function bootstrapGuestSession() {
+  if(bearerToken)return bearerToken;
+  if(bootstrapPromise)return bootstrapPromise;
+  bootstrapPromise=(async()=>{
+    // The public home feed is the normal guest-session bootstrap. Its response
+    // may expose x-user containing the guest JWT; never synthesize a token.
+    const r=await rawRequest("GET","/home",{host:"moviebox.ph"},null,{
+      Referer:"https://moviebox.ph/",Origin:"https://moviebox.ph"
+    });
+    checkError(r);
+    return bearerToken;
+  })();
+  try{return await bootstrapPromise;}finally{bootstrapPromise=null;}
+}
+async function request(method,path,params,body,ttl,extraHeaders) {
+  const url=API+path+qs(params),key=method+":"+url+(body?":"+JSON.stringify(body):"")+(bearerToken?":auth":"guest");
+  const hit=cacheGet(key);if(hit!==null)return hit;if(inFlight.has(key))return inFlight.get(key);
+  const task=(async()=>{
+    // Home itself bootstraps the token. All other API operations first obtain
+    // the same upstream-issued guest token when the bridge exposes x-user.
+    if(path!=="/home"&&!bearerToken)await bootstrapGuestSession();
+    let r=await rawRequest(method,path,params,body,extraHeaders);
+    if(invalidToken(r)&&path!=="/home"){
+      bearerToken="";
+      await bootstrapGuestSession();
+      r=await rawRequest(method,path,params,body,extraHeaders);
+    }
+    checkError(r);if(ttl)cacheSet(key,r,ttl);return r;
+  })();
   inFlight.set(key,task);try{return await task;}finally{inFlight.delete(key);}
+}
+async function getPlayerDomain() {
+  if(playerDomain&&playerDomainUntil>Date.now())return playerDomain;
+  const r=await request("GET","/media-player/get-domain",{},null,300000);
+  const d=unwrap(r),value=typeof d==="string"?d:str(pick(d,["domain","url","playerDomain"],""));
+  if(!/^https:\/\//i.test(value))fail("connection_failed","MovieBox did not return a valid player domain");
+  playerDomain=value.replace(/\/$/,"");playerDomainUntil=Date.now()+300000;return playerDomain;
 }
 function sid(x){return str(pick(x,["subjectId","subject_id","id"],""));}
 function slug(x){return str(pick(x,["detailPath","detail_path","slug"],""));}
@@ -29,13 +162,13 @@ function cover(x){const c=pick(x,["cover","poster","coverUrl","posterUrl","cover
 function genres(x){const g=pick(x,["genre","genres"],[]);return (Array.isArray(g)?g.map(v=>typeof v==="object"?str(pick(v,["name","title"],"")):str(v)):str(g).split(/[,|]/)).map(v=>str(v)).filter(Boolean);}
 function duration(x){const sec=Number(pick(x,["durationSeconds","duration_seconds"],0));if(sec>0)return Math.round(sec*1000);const ms=Number(pick(x,["durationMs","duration_ms"],0));if(ms>0)return Math.round(ms);const n=Number(x&&x.duration);return n>0?Math.round(n*(n<100000?1000:1)):null;}
 function series(x){const t=str(pick(x,["subjectType","subject_type","type"],""));return t==="2"||t==="7"||/series|tv|shorts|animation|anime/i.test(t)||!!(x&&(x.seasons||x.seasonList));}
-function card(x,source,hint) { x=x&&x.subject&&typeof x.subject==="object"?x.subject:x;const id=sid(x),path=slug(x);if(!id||!safeId(id)||!path)return null;const isSeries=series(x)||hint==="series";const y=str(pick(x,["releaseDate","release_date","year"],"")).match(/(?:18|19|20)\d{2}/);const rating=str(pick(x,["imdbRatingValue","imdbRating","imdb_rating","rating"],""));const meta=[y?y[0]:"",rating?"★ "+rating:"",genres(x).slice(0,3).join(" · ")].filter(Boolean).join(" · ");const itemId="john:"+id+":"+path;return{id:itemId,reference:{sourceInstanceId:source,itemId},title:title(x)||id,kind:isSeries?"collection":"video",playbackModes:isSeries?[]:["video"],subtitle:meta||null,artwork:cover(x)||null,artworkAspect:"poster",durationMs:duration(x),playable:!isSeries,resumePositionMs:0}; }
+function card(x,source,hint) { const id=sid(x),path=slug(x);if(!id||!safeId(id)||!path)return null;const isSeries=series(x)||hint==="series";const y=str(pick(x,["releaseDate","release_date","year"],"")).match(/(?:18|19|20)\d{2}/);const rating=str(pick(x,["imdbRatingValue","imdbRating","imdb_rating","rating"],""));const meta=[y?y[0]:"",rating?"★ "+rating:"",genres(x).slice(0,3).join(" · ")].filter(Boolean).join(" · ");const itemId="john:"+id+":"+path;return{id:itemId,reference:{sourceInstanceId:source,itemId},title:title(x)||id,kind:isSeries?"collection":"video",playbackModes:isSeries?[]:["video"],subtitle:meta||null,artwork:cover(x)||null,artworkAspect:"poster",durationMs:duration(x),playable:!isSeries,resumePositionMs:0}; }
 function items(r) { const d=unwrap(r);if(Array.isArray(d.items))return d.items;if(Array.isArray(d.list))return d.list;if(Array.isArray(d.subjects))return d.subjects;if(Array.isArray(d.subjectList))return d.subjectList;return[]; }
 function more(r,count,page) { const d=unwrap(r),p=d.pager||d.page||d.pagination||{};const e=pick(p,["hasMore","hasNext"],pick(d,["hasMore","hasNext"],undefined));if(e!==undefined)return!!e;const total=Number(pick(p,["totalCount","total","total_count"],pick(d,["totalCount","total"],0)));return total>0?page*PAGE<total:count>=PAGE; }
 function pageResult(r,source,parent,page,hint) { const raw=items(r),out=[],seen={};for(let i=0;i<raw.length;i++){const c=card(raw[i],source,hint);if(c&&!seen[c.id]){seen[c.id]=1;out.push(c);}}return{items:out,sections:[],nextCursor:more(r,raw.length,page)&&out.length?JSON.stringify({parent,page:page+1}):null}; }
 function cursorPage(c,parent) { if(!c)return 1;if(c.length>1000)fail("invalid_path","Invalid page cursor");let v;try{v=JSON.parse(c);}catch(_){fail("invalid_path","Invalid page cursor");}if(!v||v.parent!==parent||!Number.isSafeInteger(v.page)||v.page<1||v.page>MAX_PAGE)fail("invalid_path","Cursor does not belong to this catalogue");return v.page; }
 function folder(source,id,name,art) { return{id,reference:{sourceInstanceId:source,itemId:id},title:name,kind:"collection",playbackModes:[],subtitle:null,artwork:art||null,durationMs:null,playable:false,resumePositionMs:0}; }
-function rowsFrom(r) { const d=unwrap(r);if(Array.isArray(d.operatingList))return d.operatingList;if(Array.isArray(d.sections))return d.sections;if(Array.isArray(d.blocks))return d.blocks;if(Array.isArray(d.items))return d.items.filter(x=>Array.isArray(x.items)||Array.isArray(x.subjects));return[]; }
+function rowsFrom(r) { const d=unwrap(r);if(Array.isArray(d.sections))return d.sections;if(Array.isArray(d.blocks))return d.blocks;if(Array.isArray(d.items))return d.items.filter(x=>Array.isArray(x.items));return[]; }
 function rowName(r) { return str(pick(r,["title","name","section","sectionName"],"Featured")); }
 function rowItems(r) { return arr(pick(r,["items","subjects","list","data"],[])); }
 const CATS=["Movies","TV Series","Animation","Short Dramas","Sports","Midnight"];
@@ -50,9 +183,34 @@ function episodeParts(id) { const m=/:s(\d+)e(\d+)$/.exec(id);return m?{base:id.
 export async function browse(a) { const source=a.sourceInstanceId,parent=a.parent==null?null:str(a.parent),q=str(a.query||"");if(q){const clean=q.replace(/[\u0000-\u001f]/g," ").replace(/\s+/g," ").trim().slice(0,100);if(!clean)return{items:[],sections:[],nextCursor:null};const key="search:"+clean,page=cursorPage(a.cursor,key);return pageResult(await search(clean,page),source,key,page);}if(parent===null)return home(source);if(parent.indexOf("john:")===0)return episodeBrowse(source,parseItem(parent));if(parent.indexOf("category:")===0){const name=parent.slice(9).replace(/-/g," "),page=cursorPage(a.cursor,parent);return pageResult(await search(name,page),source,parent,page,/tv|short drama|animation/i.test(name)?"series":null);}fail("invalid_path","Unknown John catalogue location"); }
 function streams(r) { const d=unwrap(r),raw=arr(pick(d,["streams","streamList","sources","list"],[])),out=[];for(let i=0;i<raw.length;i++){const s=raw[i],url=str(pick(s,["url","playUrl","resourceLink"],""));if(!/^https?:\/\//i.test(url))continue;const q=str(pick(s,["resolutions","resolution","quality","name"],"Source "+(i+1))),fmt=str(pick(s,["format","type","mimeType"],"")).toLowerCase(),mime=/m3u8|hls/.test(fmt+url)?"application/vnd.apple.mpegurl":/mpd|dash/.test(fmt+url)?"application/dash+xml":/mp4/.test(fmt+url)?"video/mp4":null;out.push({url,quality:q,mimeType:mime,headers:s.headers&&typeof s.headers==="object"?s.headers:undefined,captions:pick(s,["captions","subtitles"],null)});}return out; }
 function captions(r) { const d=unwrap(r),raw=arr(pick(d,["captions","subtitles","list","items"],[])),out=[];for(let i=0;i<raw.length;i++){const s=raw[i],url=str(pick(s,["url","downloadUrl","subtitleUrl"],""));if(/^https?:\/\//i.test(url))out.push({title:str(pick(s,["lanName","languageName","title","name"],"Subtitle")),language:str(pick(s,["lan","languageCode","lang"],""))||null,url});}return out; }
-async function play(p,se,ep) { const referer="https://moviebox.ph/spa/videoPlayPage/movies/"+p.slug+"?id="+enc(p.id)+"&type=%2Fmovie%2Fdetail&detailSe="+se+"&detailEp="+ep+"&lang=en";return request("GET","/subject/play",{subjectId:p.id,se,ep,detailPath:p.slug,streamSignType:1},null,0,{Referer:referer,Origin:"https://moviebox.ph"}); }
+async function play(p,se,ep) { const domain=await getPlayerDomain(),referer=domain+"/spa/videoPlayPage/movies/"+p.slug+"?id="+enc(p.id)+"&type=%2Fmovie%2Fdetail&detailSe="+se+"&detailEp="+ep+"&lang=en";return request("GET","/subject/play",{subjectId:p.id,se,ep,detailPath:p.slug,host:"moviebox.ph"},null,0,{Referer:referer,Origin:domain}); }
 function sortStreams(a) { a.sort((x,y)=>{const rank=q=>/1080/.test(q)?4:/720/.test(q)?3:/480/.test(q)?2:/360/.test(q)?1:0;return rank(y.quality)-rank(x.quality);});return a; }
 export async function resolve(a) { const ep=episodeParts(str(a.itemId)),p=parseItem(ep.base),r=await play(p,ep.season,ep.episode),ss=sortStreams(streams(r));if(!ss.length)fail("unsupported","MovieBox returned no directly playable stream for this title or episode.");const n=Number(a.options&&a.options.mediaIndex||1)-1,s=ss[n]||ss[0],out={url:s.url,canDownload:/^https?:\/\//i.test(s.url)&&!/\.m3u8(?:$|\?)/i.test(s.url)};if(s.mimeType)out.mimeType=s.mimeType;if(s.headers)out.headers=s.headers;const caps=captions({data:{list:pick(unwrap(r),["captions","subtitles"],s.captions||[])}});if(caps.length)out.subtitles=caps;return out; }
-export async function details(a) { const p=parseItem(str(a.itemId).replace(/:s\d+e\d+$/,"")),d=await getDetail(p),g=genres(d),cast=arr(pick(d,["staffList","cast","actors","stars"],[])).map(x=>typeof x==="object"?str(pick(x,["name","title"],"")):str(x)).filter(Boolean).slice(0,10),y=str(pick(d,["releaseDate","release_date","year"],"")).match(/(?:18|19|20)\d{2}/),rating=str(pick(d,["imdbRatingValue","imdbRating","rating"],"")),facts=[y?y[0]:"",str(pick(d,["countryName","country","region"],"")),g.join(" · "),rating?"IMDb "+rating:"",cast.length?"Cast: "+cast.join(", "):""].filter(Boolean).join(" · "),synopsis=str(pick(d,["description","synopsis","introduction","summary"],"")),versions=sortStreams(streams(await play(p,0,0))).map((s,i)=>({index:i+1,title:s.quality||"Source "+(i+1),streams:[]}));return{title:title(d)||p.id,summary:[facts,synopsis].filter(Boolean).join("\n\n")||null,durationMs:duration(d),episodeCount:seasons(d).reduce((n,s)=>n+s.episodes.length,0)||undefined,versions}; }
+export async function details(a) { const p=parseItem(str(a.itemId).replace(/:s\d+e\d+$/,"")),d=await getDetail(p),g=genres(d),cast=arr(pick(d,["staffList","cast","actors","stars"],[])).map(x=>typeof x==="object"?str(pick(x,["name","title"],"")):str(x)).filter(Boolean).slice(0,10),y=str(pick(d,["releaseDate","release_date","year"],"")).match(/(?:18|19|20)\d{2}/),rating=str(pick(d,["imdbRatingValue","imdbRating","rating"],"")),facts=[y?y[0]:"",str(pick(d,["countryName","country","region"],"")),g.join(" · "),rating?"IMDb "+rating:"",cast.length?"Cast: "+cast.join(", "):""].filter(Boolean).join(" · "),synopsis=str(pick(d,["description","synopsis","introduction","summary"],""));let versions=[];try{versions=sortStreams(streams(await play(p,0,0))).map((s,i)=>({index:i+1,title:s.quality||"Source "+(i+1),streams:[]}));}catch(_){}return{title:title(d)||p.id,summary:[facts,synopsis].filter(Boolean).join("\n\n")||null,durationMs:duration(d),episodeCount:seasons(d).reduce((n,s)=>n+s.episodes.length,0)||undefined,versions}; }
 export async function related(a) { const p=parseItem(str(a.itemId).replace(/:s\d+e\d+$/,"")),parent="related:"+p.id,page=cursorPage(a.cursor,parent),d=await getDetail(p),g=genres(d),q=g.length?g[0]:title(d),r=pageResult(await search(q,page),a.sourceInstanceId,parent,page);r.items=r.items.filter(x=>x.reference.itemId.indexOf("john:"+p.id+":")!==0);return r; }
 export function clearProviderCache(){cache.clear();inFlight.clear();}
+export function clearProviderSession(){clearSession();playerDomain="";playerDomainUntil=0;bootstrapPromise=null;cache.clear();inFlight.clear();bridgeProbed=false;bridgeHeadersAvailable=false;bridgeResponseShape="unknown";}
+
+export async function diagnoseBridge() {
+  const report={bridge:{headersAvailable:false,responseShape:"unknown",probed:false},bootstrap:{ok:false,hasXUser:false,tokenLength:0,error:null},playerDomain:{ok:false,domain:null,error:null},play:{ok:false,streamCount:0,error:null}};
+  try{await probeBridge();}catch(e){report.bridge.error=str(e&&e.message||e);}
+  report.bridge.probed=bridgeProbed;report.bridge.headersAvailable=bridgeHeadersAvailable;report.bridge.responseShape=bridgeResponseShape;
+  try{
+    await bootstrapGuestSession();
+    report.bootstrap.ok=!!bearerToken;report.bootstrap.hasXUser=bridgeHeadersAvailable;report.bootstrap.tokenLength=bearerToken.length;
+  }catch(e){report.bootstrap.error=str(e&&e.message||e);}
+  if(bearerToken){
+    try{
+      const domain=await getPlayerDomain();report.playerDomain.ok=true;report.playerDomain.domain=domain;
+    }catch(e){report.playerDomain.error=str(e&&e.message||e);}
+  }
+  if(bearerToken&&report.playerDomain.domain){
+    try{
+      const p={id:"test",slug:"test"};const referer=report.playerDomain.domain+"/spa/videoPlayPage/movies/test?id=test&type=%2Fmovie%2Fdetail&detailSe=0&detailEp=0&lang=en";
+      const r=await request("GET","/subject/play",{subjectId:"test",se:0,ep:0,detailPath:"test",host:"moviebox.ph"},null,0,{Referer:referer,Origin:report.playerDomain.domain});
+      const ss=streams(r);report.play.ok=ss.length>0;report.play.streamCount=ss.length;
+    }catch(e){report.play.error=str(e&&e.message||e);}
+  }
+  return report;
+}
+export function bridgeStatus(){return{probed:bridgeProbed,headersAvailable:bridgeHeadersAvailable,responseShape:bridgeResponseShape,hasBearer:!!bearerToken,hasPlayerDomain:!!playerDomain};}

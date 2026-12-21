@@ -1,58 +1,38 @@
-# UniFiles John — v1.0.2
+# UniFiles John — v1.0.4 (bridge diagnostics build)
 
-John is a separate UniFiles Media Provider **API v2** adapter for MovieBox/AOneRoom. Its provider ID is `john`; it does not replace or modify the Internet Archive provider (`movies`).
+John is a separate UniFiles Media Provider API v2 plugin (`id: john`) for MovieBox/AOneRoom. The existing Internet Archive provider (`movies`) remains separate. Midnight remains included; trailers remain excluded.
 
-## Included
+## MovieBox guest-session engine
 
-- MovieBox home feed using `GET /home?host=moviebox.ph`.
-- Home shelf rendering from the upstream `sections` structure.
-- Movies, TV, animation, short-drama, sports and **Midnight** browse folders.
-- Search using `POST /subject/search` with a JSON body containing `keyword`, `page`, and `perPage`.
-- Details using `GET /detail?detailPath=...`.
-- Season/episode browsing from the detail response.
-- Playback resolution using `GET /subject/play?subjectId=...&se=...&ep=...&detailPath=...`, with the title-page Referer expected by the upstream player API.
-- Playback quality selection, direct-file download eligibility and subtitle tracks when returned by playback.
-- Related titles based on a normalized genre string (never an object-to-string coercion).
-- Bounded cache and in-flight request de-duplication.
+The H5 BFF uses an upstream-issued Bearer JWT. John now:
 
-Trailers are not requested, exposed, or played.
+- Calls the ordinary `/home?host=moviebox.ph` endpoint to bootstrap the guest session.
+- Reads the upstream-issued token from the `x-user` response header (JSON object containing `token`).
+- Sends `Authorization: Bearer <token>` on subsequent API requests.
+- Accepts token rotation from later `x-user` response headers.
+- On HTTP 401 or HTTP 400 with an `invalid token` response, clears the token, bootstraps once, and retries the original request once.
+- Discovers the player referer origin from `/media-player/get-domain` and uses that origin for `/subject/play`.
+- Retains optional cookies only when exposed by the HTTP bridge; cookies are not the primary authentication mechanism.
 
-## Midnight
+## Bridge diagnostics (v1.0.4)
 
-Midnight is included as a visible category. If MovieBox includes a Midnight shelf in its regional home response, John renders that actual shelf. If the shelf is not present in the home response, the category remains available and uses MovieBox's real `POST /subject/search` endpoint with the keyword `Midnight`. This fallback is a search, not a claim that it reproduces a hidden or region-specific curated shelf.
+The `diagnoseBridge()` export probes response-header exposure and reports bootstrap, player-domain, and stream-resolution outcomes without returning token or cookie values. `bridgeStatus()` reports the current in-memory capability state. The diagnostic is a best-effort probe; it has not been verified inside the actual UniFiles runtime. Mock tests are not evidence of live bridge compatibility or MovieBox playback.
 
-## Upstream/API notes
+## UniFiles runtime requirement
 
-The adapter calls the MovieBox H5 BFF directly at:
+The host HTTP bridge must expose response headers through the result of `host.http.json()`, especially `x-user`. If the bridge returns parsed JSON only and strips response headers, John cannot obtain the upstream-issued guest JWT. In that case the UniFiles bridge needs a documented response-header facility. John does not synthesize tokens, copy another user's browser token, scrape credentials, or bypass bot challenges.
 
-`https://h5-api.aoneroom.com/wefeed-h5api-bff`
+## Verification
 
-The route/method mapping is based on publicly documented MovieBox H5 API observations and independent API references: home (`GET /home?host=moviebox.ph`), search (`POST /subject/search`), detail (`GET /detail?detailPath=...`), and play (`GET /subject/play` with `subjectId`, `se`, `ep`, and `detailPath` query parameters). The playback request also supplies the player-page Referer required by published API observations. These are private upstream web API interfaces, not a supported public developer API; MovieBox can change them or require a session. John does not scrape guest tokens, spoof browser fingerprints, evade bot checks, bypass authentication, defeat DRM, or proxy protected content. A required session or upstream denial is surfaced as an error.
+`node --check john.js`
+`node --max-old-space-size=128 test-session.mjs`
 
-The UniFiles host HTTP bridge uses `host.http.json({url, method, headers, body})` for the JSON POST search request. The playback operation is a GET request.
+The fixture tests cover guest bootstrap, Bearer forwarding, token rotation, invalid-token refresh/retry, and dynamic player Referer. These are offline tests; live playback inside UniFiles has not yet been verified.
 
-## Test
-
-Run with Node.js 20+:
-
-```sh
-npm test
-npm run check
-sha256sum john.js
-```
-
-`test.js` executes the provider functions against fixture responses and verifies home shelves, Midnight, search request shape, details, duration units, playback request parameters and Referer, subtitles, episodes, related results and category browsing. It is an offline integration test; it does not certify that MovieBox will accept requests from every network or region.
-
-## Release
+## Release target
 
 - Provider ID: `john`
-- Display name: `John`
-- Version: `1.0.2`
+- Version: `1.0.4` (repository files only; release asset has not been published)
 - UniFiles API: `2`
-- Release asset target: `v1.0.2/john.js`
-
-Install in UniFiles: Media → Media sources → + → Install plugin:
-
-```
-https://github.com/cedrickfavour2000-source/John2/releases/latest/download/manifest.json
-```
+- SHA-256 (`john.js`): `be4cabac36e7c7f6ff12dabcccdb092a3e0da4dc41cbedaadcef8aa068599f9b`
+- Planned release asset target: `https://github.com/cedrickfavour2000-source/John2/releases/download/v1.0.4/john.js` (not yet published).
