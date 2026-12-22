@@ -54,7 +54,7 @@ The offline suite covers catalogue, categories, Midnight, search, detail metadat
 ## Release
 
 - Provider ID: `john`
-- Version: `1.0.6`
+- Version: `1.0.7`
 - UniFiles API: `2`
-- SHA-256 (`john.js`): `29a5194f30a7799c36cb6f9e1204fc0c1512d53a29f8982f7e6c9f2226aa7272`
+- SHA-256 (`john.js`): `7fab84cf8e7bab54d46e5b0680ba63bed33ae43b9d1700a8c29740976af324dc`
 - Install manifest: `https://github.com/cedrickfavour2000-source/John2/releases/download/v1.0.6/manifest.json`
