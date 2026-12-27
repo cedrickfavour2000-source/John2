@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { browse, resolve, clearProviderCache, clearProviderSession, diagnoseBridge, bridgeStatus } from './john.js';
+globalThis.fetch = undefined;
 
 const calls = [];
 let homeToken = 'guest-A';
@@ -69,7 +70,7 @@ clearProviderCache(); clearProviderSession(); calls.length = 0; homeToken = 'gue
 const diagFull = await diagnoseBridge({itemId:'john:123:sample-title'});
 assert.equal(diagFull.bridge.probed, true);
 assert.equal(diagFull.bridge.headersAvailable, true);
-assert.equal(diagFull.bridge.responseShape, 'full');
+assert.equal(diagFull.bridge.responseShape, 'bridge-with-x-user');
 assert.equal(diagFull.bootstrap.ok, true);
 assert.equal(diagFull.bootstrap.hasXUser, true);
 assert.equal(diagFull.bootstrap.tokenLength, 'guest-D'.length);
@@ -102,7 +103,7 @@ assert.equal(diagBody.bootstrap.ok, false, 'no x-user in body-only response');
 assert.equal(diagBody.bootstrap.hasXUser, false);
 assert.equal(diagBody.playerDomain.ok, false, 'domain step skipped without bearer token');
 assert.equal(diagBody.play.ok, false, 'play skipped without bearer token');
-await assert.rejects(()=>browse({sourceInstanceId:'john-test',query:'Doomsday'}),/did not expose MovieBox's x-user guest header/);
+await assert.rejects(()=>browse({sourceInstanceId:'john-test',query:'Doomsday'}),/did not expose its upstream x-user guest token/);
 globalThis.host.http.json = originalJson;
 
 // clearProviderSession resets bridge state.
@@ -124,7 +125,7 @@ globalThis.host.http.json = async request => {
   return {status:200,headers:{},data:{code:0,data:{}}};
 };
 const currentHome = await browse({sourceInstanceId:'john-test',parent:null});
-assert.equal(currentHome.sections[1].title,'Popular Movie');
+assert.equal(currentHome.sections[0].title,'Popular Movie');
 assert.ok(currentHome.items.some(x=>x.title==='Home Fixture'));
 clearProviderCache();
 const animation = await browse({sourceInstanceId:'john-test',parent:'category:animation'});

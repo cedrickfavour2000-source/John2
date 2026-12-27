@@ -2,12 +2,17 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { browse, details, resolve, related, clearProviderCache } from './john.js';
+globalThis.fetch = undefined;
 const calls = [];
 const homeFixture = { code: 0, data: { operatingList: [
   { title: 'Trending', subjects: [{ subjectId: '10001', detailPath: 'sample-film-abc123', title: 'Sample Film', subjectType: 1, cover: { url: 'https://img.aoneroom.com/sample.jpg' }, durationSeconds: 5400, releaseDate: '2024-01-01', genre: 'Drama,Mystery' }] },
-  { title: 'Midnight', subjects: [{ subjectId: '10002', detailPath: 'midnight-title-xyz987', title: 'Midnight Title', subjectType: 1, cover: { url: 'https://img.aoneroom.com/midnight.jpg' } }] }
+  { title: 'Midnight', subjects: [{ subjectId: '10002', detailPath: 'midnight-title-xyz987', title: 'Midnight Title', subjectType: 1, cover: { url: 'https://img.aoneroom.com/midnight.jpg' } }] },
+  { type: 'MIX_LIST_MULTI_TAB', title: 'Trending Movie', mixTabs: [{ title: 'All', sourceId: '70', subjects: [{ subjectId: '40001', detailPath: 'tabbed-movie-test', title: 'Tabbed Movie', subjectType: 1, cover: { url: 'https://img.aoneroom.com/tabbed.jpg', width: 1280, height: 720 } }] }, { title: 'Drama', sourceId: '72', subjects: [{ subjectId: '40002', detailPath: 'not-default-tab', title: 'Hidden Genre Tab', subjectType: 1 }] }] },
+  { type: 'CUSTOM', title: 'Popular Categories', customData: { items: [{ title: 'Western TV', image: { url: 'https://img.aoneroom.com/western.png', width: 276, height: 300 }, deepLinkType: 'TV_FILTER', url: 'type=/home/movieFilter&filterType={"classify":"All","country":"United States","genre":"All","payType":"All","sort":"ForYou","year":"All"}' }] } }
 ] } };
 const detailFixture = { code: 0, data: { subject: { subjectId: '10001', detailPath: 'sample-film-abc123', title: 'Sample Film', subjectType: 1, description: 'Fixture synopsis', releaseDate: '2024-01-01', genre: 'Drama,Mystery', imdbRatingValue: '7.8', durationSeconds: 5400, staffList: [{ name: 'Actor One' }] } } };
+const gatedFixture = { code: 0, data: { subject: { subjectId: '50001', detailPath: 'gated-title', title: 'Gated Title', subjectType: 1, trailer: { videoAddress: { url: 'https://cdn.aoneroom.com/trailer.mp4' } } }, adUnlockRequired: true, unlockEpisodeCount: 1, watchTimeLimit: 15, accessStrategy: { requiredVipLevel: 1 } } };
+const gatedPlayFixture = { code: 0, data: { streams: [{ id: 'promo', resolution: '480p', format: 'MP4', url: 'https://cdn.aoneroom.com/trailer.mp4' }], hasResource: true, vipLocked: false } };
 const seriesFixture = { code: 0, data: { subject: { subjectId: '20001', detailPath: 'sample-series-def456', title: 'Sample Series', subjectType: 2 }, resource: { seasons: [{ se: 1, episodes: [{ ep: 1, title: 'Pilot' }, { ep: 2, title: 'Second' }] }] } } };
 const searchFixture = { code: 0, data: { items: [{ subjectId: '30001', detailPath: 'search-result-ghi789', title: 'Search Result', subjectType: 1 }], pager: { page: 1, hasMore: false, totalCount: 1 } } };
 const playFixture = { code: 0, data: { streams: [
@@ -20,8 +25,8 @@ globalThis.host = { http: { json: async args => {
   if (args.url.includes('/subject/search')) return searchFixture;
   if (args.url.includes('/subject/caption?')) return {code:0,data:{captions:[{id:'c1',lanName:'English',lan:'en',url:'https://cdn.aoneroom.com/en.vtt'}]}};
   if (args.url.includes('/media-player/get-domain')) return {code:0,data:'https://player.example.test'};
-  if (args.url.includes('/subject/play?')) return playFixture;
-  if (args.url.includes('/detail?')) return args.url.includes('sample-series') ? seriesFixture : detailFixture;
+  if (args.url.includes('/subject/play?')) return args.url.includes('subjectId=50001') ? gatedPlayFixture : playFixture;
+  if (args.url.includes('/detail?')) return args.url.includes('detailPath=gated-title') ? gatedFixture : args.url.includes('sample-series') ? seriesFixture : detailFixture;
   if (args.url.includes('/filter?')) return {code:0,data:{filterItemsData:{typeList:[{items:[{filterType:'genre',filterVals:[{id:'All',name:'All'},{id:'Animation',name:'Animation'}]}]}]}}};
   if (args.url.includes('/subject/filter')) return {code:0,data:{items:[{subjectId:'30002',detailPath:'animation-film',title:'Animation Film',subjectType:1}],pager:{hasMore:false}}};
   if (args.url.includes('/tab-operating?')) return {code:0,data:{operatingList:[{type:'BANNER',title:'Banner',subjects:[]},{type:'SUBJECTS_MOVIE',title:'Midnight',subjects:[{subjectId:'10002',detailPath:'midnight-title-xyz987',title:'Midnight Title',subjectType:1}]}]}};
@@ -29,14 +34,28 @@ globalThis.host = { http: { json: async args => {
 } } };
 clearProviderCache();
 const home = await browse({ sourceInstanceId: 'john-instance' });
-assert.equal(home.sections[0].title,'Browse categories');
-assert.ok(home.sections.some(s => s.title === 'Trending'));
+assert.equal(home.sections[0].title,'Trending');
+assert.ok(home.sections.some(s => s.title === 'Trending Movie'));
+assert.ok(home.sections.some(s => s.title === 'Popular Categories'));
+assert.ok(home.sections.at(-1).title === 'Browse categories');
+assert.ok(home.items.some(x => x.title === 'Midnight Title'));
+const tabbed = home.items.find(x => x.title === 'Tabbed Movie');
+assert.ok(tabbed);
+assert.equal(tabbed.artworkAspect,'wide');
+assert.ok(!home.items.some(x => x.title === 'Hidden Genre Tab'), 'home uses the active All tab only');
+const western = home.items.find(x => x.title === 'Western TV');
+assert.ok(western && western.artwork === 'https://img.aoneroom.com/western.png');
+assert.equal(western.artworkAspect,'poster');
+const custom = await browse({sourceInstanceId:'john-instance',parent:western.id});
+assert.equal(custom.items[0].title,'Animation Film');
+const customCall = calls.filter(x => x.url.includes('/subject/filter')).at(-1);
+assert.equal(JSON.parse(customCall.body).channelId,2);
+assert.equal(JSON.parse(customCall.body).country,'United States');
 const connection = await browse({sourceInstanceId:'john-instance',parent:'category:connection-check'});
 assert.ok(connection.items.some(x=>x.title.startsWith('PASS · x-user response header')));
 assert.ok(connection.items.some(x=>x.title.startsWith('PASS · Search API')));
 assert.ok(connection.items.some(x=>x.title.startsWith('PASS · Playback resolver API')));
 assert.ok(connection.items.some(x=>x.title.startsWith('PASS · Download eligibility')));
-assert.ok(home.items.some(x => x.title === 'Midnight Title'));
 const card = home.items.find(x => x.title === 'Sample Film');
 assert.equal(card.durationMs, 5400000);
 assert.equal(card.kind, 'video');
@@ -58,6 +77,11 @@ assert.equal(resolved.mimeType,'video/mp4');
 assert.equal(resolved.durationMs,null);
 assert.equal(resolved.expiresAt,null);
 assert.equal(resolved.subtitles[0].language, 'en');
+const gatedInfo = await details({ itemId: 'john:50001:gated-title' });
+assert.match(gatedInfo.summary, /ad-unlock flow/);
+assert.match(gatedInfo.summary, /VIP level 1/);
+assert.equal(gatedInfo.versions.length, 0, 'promo preview is not advertised as a playable version');
+await assert.rejects(() => resolve({ itemId: 'john:50001:gated-title' }), /promotional trailer\/preview/);
 const playCall = calls.find(x => x.url.includes('/subject/play?'));
 assert.equal(playCall.method, 'GET');
 assert.match(playCall.url, /subjectId=10001/);
@@ -76,11 +100,11 @@ assert.equal(midnight.items[0].title, 'Midnight Title');
 const source = fs.readFileSync(new URL('./john.js', import.meta.url), 'utf8');
 const manifest = JSON.parse(fs.readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
 const plugin = JSON.parse(fs.readFileSync(new URL('./plugin.json', import.meta.url), 'utf8'));
-assert.equal(manifest.id, 'john'); assert.equal(manifest.apiVersion, 2); assert.equal(manifest.version, '1.0.7');
+assert.equal(manifest.id, 'john'); assert.equal(manifest.apiVersion, 2); assert.equal(manifest.version, '1.0.8');
 assert.equal(plugin.id, manifest.id); assert.equal(plugin.apiVersion, manifest.apiVersion); assert.equal(plugin.version, manifest.version);
 assert.deepEqual(plugin.playbackHosts, manifest.playbackHosts);
 assert.equal(manifest.sha256, createHash('sha256').update(source).digest('hex'));
 assert.equal(fs.readFileSync(new URL('./dist/john.js', import.meta.url), 'utf8'), source);
 assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./dist/manifest.json', import.meta.url), 'utf8')), manifest);
 await import('./test-session.mjs');
-console.log('John v1.0.7 offline integration suite passed.');
+console.log('John v1.0.8 offline integration suite passed.');
